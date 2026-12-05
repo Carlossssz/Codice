@@ -1,0 +1,162 @@
+package br.com.leitorepub.app
+
+import android.os.Bundle
+import android.appwidget.AppWidgetManager
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Rect
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.MotionEvent
+import android.view.View
+import android.webkit.WebView
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+
+class MainActivity : TauriActivity() {
+  private val pendingReads = arrayListOf<String>()
+  private var channel: JavaScriptReplyProxy? = null
+  private var previousZoomSupport: Boolean? = null
+  private var customTextSelection = false
+  private var readerWebView: WebView? = null
+
+  // WebView consumes selection-handle touches before its documents receive pointer events.
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    val receiver = channel ?: return super.dispatchTouchEvent(event)
+    val view = readerWebView ?: return super.dispatchTouchEvent(event)
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      val origin = IntArray(2)
+      view.getLocationOnScreen(origin)
+      receiver.postMessage("""{"kind":"reader-touch","phase":"down","x":${event.rawX - origin[0]},"y":${event.rawY - origin[1]}}""")
+    }
+    val handled = super.dispatchTouchEvent(event)
+    if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+      receiver.postMessage("""{"kind":"reader-touch","phase":"end"}""")
+    }
+    return handled
+  }
+
+  override fun onWindowStartingActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
+    if (!customTextSelection || type != ActionMode.TYPE_FLOATING) return super.onWindowStartingActionMode(callback, type)
+    return super.onWindowStartingActionMode(object : ActionMode.Callback2() {
+      override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+        val created = callback.onCreateActionMode(mode, menu)
+        menu.clear()
+        return created
+      }
+      override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+        val changed = callback.onPrepareActionMode(mode, menu)
+        val hadItems = menu.hasVisibleItems()
+        menu.clear()
+        return changed || hadItems
+      }
+      override fun onActionItemClicked(mode: ActionMode, item: MenuItem) = true
+      override fun onDestroyActionMode(mode: ActionMode) = callback.onDestroyActionMode(mode)
+      override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+        if (callback is ActionMode.Callback2) callback.onGetContentRect(mode, view, outRect)
+        else super.onGetContentRect(mode, view, outRect)
+      }
+    }, type)
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    if (savedInstanceState != null) {
+      pendingReads.addAll(savedInstanceState.getStringArrayList("pendingReads").orEmpty())
+    }
+    enableEdgeToEdge(
+      statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+      navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+    )
+    super.onCreate(savedInstanceState)
+    val content = findViewById<View>(android.R.id.content)
+    content.setBackgroundColor(Color.BLACK)
+    ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+      val safe = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+      )
+      view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+      insets
+    }
+    ViewCompat.requestApplyInsets(content)
+    if (savedInstanceState == null) acceptReadIntent(intent)
+  }
+
+  override fun onSaveInstanceState(state: Bundle) {
+    state.putStringArrayList("pendingReads", ArrayList(pendingReads))
+    super.onSaveInstanceState(state)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    acceptReadIntent(intent)
+  }
+
+  private fun acceptReadIntent(intent: Intent) {
+    when (intent.action) {
+      CoverWidgets.OPEN -> {
+        val widget = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        if (CoverWidgets.owned(this, widget)) CoverWidgets.book(this, widget)?.let(::queueRead)
+      }
+      Intent.ACTION_VIEW -> ExternalEpubs.receive(applicationContext, intent) { message ->
+        runOnUiThread { if (!isDestroyed) queueRead(message) }
+      }
+    }
+  }
+
+  private fun queueRead(message: String) {
+    pendingReads.add(message)
+    deliver()
+  }
+
+  private fun deliver() {
+    val receiver = channel ?: return
+    pendingReads.forEach { receiver.postMessage(it) }
+    pendingReads.clear()
+  }
+
+  override fun onWebViewCreate(view: WebView) {
+    super.onWebViewCreate(view)
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+    val origins = mutableSetOf("http://tauri.localhost", "https://tauri.localhost")
+    if (BuildConfig.DEBUG) origins.add("http://localhost:1420")
+    WebViewCompat.addWebMessageListener(view, "FolioWidget", origins) { _, message, _, mainFrame, reply ->
+      if (mainFrame) when (message.data) {
+        "ready" -> { channel = reply; deliver() }
+        "refresh" -> CoverWidgets.refresh(this)
+        "reader-viewport" -> {
+          val content = findViewById<View>(android.R.id.content)
+          val cutout = ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.displayCutout())
+          val width = content.width - (cutout?.left ?: 0) - (cutout?.right ?: 0)
+          val height = content.height - (cutout?.top ?: 0) - (cutout?.bottom ?: 0)
+          reply.postMessage("""{"kind":"reader-viewport","width":${width},"height":${height}}""")
+        }
+        "reader-fullscreen" -> {
+          readerWebView = view
+          if (previousZoomSupport == null) previousZoomSupport = view.settings.supportZoom()
+          view.settings.setSupportZoom(false)
+          WindowCompat.getInsetsController(window, view).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+          }
+        }
+        "reader-exit" -> {
+          readerWebView = null
+          customTextSelection = false
+          previousZoomSupport?.let { view.settings.setSupportZoom(it) }
+          previousZoomSupport = null
+          WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
+        }
+        "reader-selection-custom" -> { customTextSelection = true }
+        "reader-selection-default" -> { customTextSelection = false }
+      }
+    }
+  }
+}

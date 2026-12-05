@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">"Códice"</string>
+    <string name="main_activity_title">"Códice"</string>
+    <string name="epub_open_label">Códice</string>
+    <string name="widget_compact">Capa 1 × 1</string>
+    <string name="widget_large">Capa 2 × 2</string>
+    <string name="widget_choose">Escolher livro</string>
+    <string name="widget_cancel">Cancelar</string>
+    <string name="widget_empty">Importe um livro com capa na biblioteca para adicioná-lo à tela inicial.</string>
+    <string name="widget_error">Falha ao ler a biblioteca. Abra o leitor e tente novamente.</string>
+    <string name="widget_reassign">Escolher outra capa</string>
+</resources>
