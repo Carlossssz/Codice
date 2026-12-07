@@ -468,3 +468,100 @@ dialog.book-sheet.preset-dialog { position: fixed; inset: 0; margin: auto; }
 .library-opening { position:fixed; inset:0; z-index:20; display:grid; place-items:center; background:#171513; color:#f1eee8; }
 
 .book-actions .sheet-actions button.book-delete { color: #f4a99c; }
+.settings-card .settings-link + .settings-link { border-top: 1px solid #302b25; border-radius: 0 0 15px 15px; }
+.settings-switch { position: relative; width: 40px; height: 24px; border-radius: 12px; background: #3a342d; transition: background .2s; }
+.settings-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #bdb2a4; transition: transform .2s, background .2s; }
+.settings-link[aria-checked="true"] .settings-switch { background: #8a5d2a; }
+.settings-link[aria-checked="true"] .settings-switch::after { transform: translateX(16px); background: #f3d3a2; }
+.settings section + section { margin-top: 22px; }
+.settings-font {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  min-height: 58px; padding: 8px clamp(9px, 3vw, 15px);
+}
+.settings-card > * + *, .library .settings-card > .settings-font + .settings-link { border-top: 1px solid #302b25; }
+.library .settings-card > .settings-font + .settings-link { border-radius: 0 0 15px 15px; }
+.library .settings-font-delete {
+  width: 38px; height: 38px; display: grid; place-items: center; padding: 0;
+  border: 0; border-radius: 10px; background: transparent; color: #f4a99c;
+}
+.settings-font-delete svg { width: 18px; height: 18px; }
+.library .settings-font-delete:active { background: #2a1d1a; }
+.settings-notice { margin: 9px 3px 0; color: #bdb2a4; font-size: .82rem; }
+.settings-card .settings-link + .settings-link:not(:last-child) { border-radius: 0; }
+
+/* Google Drive: first-run screen, account page, previews and pull to sync. */
+.welcome {
+  position: fixed; inset: 0; z-index: 13; display: grid; place-items: center; overflow-y: auto;
+  padding: max(24px, env(safe-area-inset-top)) 22px max(24px, env(safe-area-inset-bottom));
+  background: radial-gradient(120% 70% at 50% 0%, #2a2016, #000 70%);
+}
+.welcome-content { display: grid; gap: 14px; justify-items: center; width: min(420px, 100%); text-align: center; }
+.welcome-mark { width: 58px; height: 58px; color: #e5b66e; }
+.welcome h1 { margin: 4px 0 0; font: 600 30px/1.15 Georgia, serif; color: #f8f0e3; }
+.welcome p { margin: 0; color: #cfc4b5; font-size: 15px; line-height: 1.5; }
+.welcome p.welcome-small { color: #a99e90; font-size: 13px; }
+.welcome-actions { display: grid; gap: 10px; width: 100%; margin-top: 14px; }
+.welcome-actions button {
+  display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 50px;
+  border-radius: 12px; border: 1px solid #3a3733; background: #1b1916; color: #f3ede2; font-size: 15px;
+}
+.welcome-actions button.primary { background: #e5c390; border-color: #e5c390; color: #231f18; font-weight: 600; }
+.welcome-actions button.primary svg { width: 20px; height: 20px; padding: 2px; border-radius: 50%; background: #fff; box-sizing: content-box; }
+.settings-account {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  gap: clamp(8px, 3vw, 13px); min-height: 68px; padding: 9px clamp(9px, 3vw, 15px); border-bottom: 1px solid #2a251f;
+}
+.settings-account .settings-label { overflow-wrap: anywhere; }
+.library .settings-link.settings-danger .settings-label { color: #f0a299; }
+.settings-notice { margin: 12px 4px 0; color: #a99e90; font-size: .8rem; line-height: 1.4; }
+.settings-card .settings-notice { margin: 0; padding: 14px; }
+.books .book { position: relative; }
+/* The card is positioned for the cloud badge; the options button stays above it. */
+.books .edit { position: relative; z-index: 1; }
+.book-cloud {
+  position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 32px; height: 32px;
+  border-radius: 50%; color: #f3d3a0; background: #000000a8; box-shadow: 0 2px 8px #0008;
+}
+.library .book-cloud svg { width: 18px; height: 18px; }
+.list .book-cloud { top: auto; right: auto; left: 30px; bottom: -4px; width: 24px; height: 24px; }
+.library .list .book-cloud svg { width: 14px; height: 14px; }
+.pull-refresh {
+  position: fixed; z-index: 9; top: 0; left: 50%; width: 40px; height: 40px; display: grid; place-items: center;
+  border-radius: 50%; background: #1f1b17; border: 1px solid #3a3027; box-shadow: 0 3px 12px #000c;
+  transition: transform .2s ease-out, opacity .2s ease-out; pointer-events: none;
+}
+.pull-refresh[data-dragging] { transition: none; }
+.library .pull-refresh svg { width: 24px; height: 24px; fill: none; stroke: #e9b465; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.pull-refresh circle { transform: rotate(-90deg); transform-origin: 50% 50%; }
+.pull-refresh path { opacity: .55; }
+.pull-refresh path[data-ready] { opacity: 1; }
+.pull-refresh[data-syncing] svg { animation: pull-spin .9s linear infinite; }
+@keyframes pull-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pull-refresh[data-syncing] svg { animation-duration: 2.5s; } }
+/* Books only in Google Drive: grey covers, after the downloaded ones under a marker. */
+.book[data-preview] img, .book[data-preview] .placeholder { filter: grayscale(1); }
+.books-divider {
+  display: flex; align-items: center; gap: 8px; margin: 30px 2px 16px; color: #b1ada5;
+  font: 600 .85rem/1 system-ui, sans-serif; letter-spacing: .02em;
+}
+.books-divider::after { content: ""; flex: 1; height: 1px; background: #302b25; }
+.library .books-divider svg { width: 17px; height: 17px; color: #d9b486; }
+.books-divider span { color: #7f776c; font-weight: 400; }
+.books.list + .books-divider { margin-top: 22px; }
+/* Download of a book from Google Drive: the cloud badge turns into a ring. */
+.library .book-cloud svg circle { fill: none; stroke: #e9b465; stroke-width: 2.6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dasharray .25s; }
+.library .book-cloud[data-loading="waiting"] svg { animation: book-cloud-spin .9s linear infinite; }
+@keyframes book-cloud-spin { to { transform: rotate(360deg); } }
+/* A short message at the bottom that goes away by itself. */
+.app-toast {
+  position: fixed; z-index: 13; left: 50%; bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px));
+  width: max-content; max-width: min(420px, calc(100% - 32px)); padding: 11px 18px; border-radius: 22px;
+  color: #f6ecdd; background: #2a241e; border: 1px solid #3f352b; box-shadow: 0 8px 22px #000a;
+  font-size: .9rem; line-height: 1.35; text-align: center; pointer-events: none;
+  transform: translateX(-50%); animation: app-toast 2.6s ease both;
+}
+@keyframes app-toast {
+  0% { opacity: 0; transform: translate(-50%, 12px); }
+  8%, 88% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, 0); }
+}

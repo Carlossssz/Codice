@@ -2,7 +2,10 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { Book } from "./catalog";
 import { Choice, Picker } from "../Choice";
 import { Collections, type Collection } from "./Collections";
+import { openingAnimation, setOpeningAnimation } from "../reader/portalSetting";
+import { builtinFonts, deleteFont, importFont, pickFontFile, useUserFonts } from "../reader/fonts";
 import { loadLibrary, updateBookDetails, updateLibrary, type BookDetails, type ReadingStatus, type ViewOptions } from "./libraryState";
+import { PullToRefresh } from "./PullToRefresh";
 
 const AppearancePresets = lazy(() => import("../reader/AppearancePresets").then(module => ({ default: module.AppearancePresets })));
 
@@ -31,6 +34,12 @@ const icons = {
   close: "m6 6 12 12M18 6 6 18",
   back: "M20 12H4m6-6-6 6 6 6",
   forward: "m9 5 7 7-7 7",
+  font: "M4 7V5h16v2M12 5v14M9 19h6",
+  openBook: "M2 5c3-1.3 6.5-1.3 10 1 3.5-2.3 7-2.3 10-1v14c-3-1.3-6.5-1.3-10 1-3.5-2.3-7-2.3-10-1ZM12 6v14",
+  cloud: "M7 18a5 5 0 0 1-.6-10A6.5 6.5 0 0 1 19 9.5a4.3 4.3 0 0 1-.5 8.5Z",
+  cloudDown: "M7 18a5 5 0 0 1-.6-10A6.5 6.5 0 0 1 19 9.5a4.3 4.3 0 0 1-.5 8.5M12 11v8m-3-3 3 3 3-3",
+  cloudOff: "M7 18a5 5 0 0 1-.6-10A6.5 6.5 0 0 1 19 9.5a4.3 4.3 0 0 1-.5 8.5ZM3 3l18 18",
+  account: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM6.5 18a6.3 6.3 0 0 1 11 0",
   appearance: "M12 3a9 9 0 1 0 9 9c0-1.1-.9-2-2-2h-2a1.5 1.5 0 0 1-1-2.6l.8-.8A2 2 0 0 0 15.4 3H12ZM7 12h.01M9 7.5h.01M13 6.5h.01M8 16.5h.01",
 } as const;
 
@@ -47,6 +56,8 @@ type Section = typeof sections[number][0];
 const readingStatuses = ["Para ler", "Em leitura", "Lidos"] as const;
 const readingOptions = readingStatuses.map(value => ({ value, label: value }));
 const filters = [{ value: "Todos", label: "Todos" }, ...readingOptions];
+/** With Google Drive, books can also be picked by whether they are on this device. */
+const driveFilters = [...filters, { value: "Baixados", label: "Baixados" }, { value: "Não baixados", label: "Não baixados" }];
 const orders = [
   { value: "added", label: "Mais recentes" },
   { value: "title", label: "Título" },
@@ -71,10 +82,22 @@ interface Props {
   onOpen: (book: Book) => void;
   onEdit: (book: Book) => void;
   onDelete: (book: Book) => Promise<void>;
+  onRemoveDownload: (book: Book) => Promise<void>;
   onReturnToReader?: () => void;
+  /** The connected Google account, whose Drive keeps the books. */
+  account: string | null;
+  /** Google sign-in works on this device (Android). */
+  accountAvailable: boolean;
+  syncing: boolean;
+  onSync: () => Promise<void>;
+  onConnect: () => Promise<void>;
+  onDisconnect: () => Promise<void>;
+  /** Books being downloaded from Google Drive, with their percentage. */
+  downloads: Record<string, number>;
 }
 
-export default function Library({ books, importing, opening, status, onImport, onOpen, onEdit, onDelete, onReturnToReader }: Props) {
+export default function Library({ books, importing, opening, status, onImport, onOpen, onEdit, onDelete, onRemoveDownload, onReturnToReader,
+  account, accountAvailable, syncing, onSync, onConnect, onDisconnect, downloads }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const importMenu = useRef<HTMLDivElement>(null);
@@ -82,6 +105,27 @@ export default function Library({ books, importing, opening, status, onImport, o
   const [appearanceSettings, showAppearanceSettings] = useState(false);
   const showingAppearance = appearanceSettings || !!onReturnToReader;
   const showingSettings = section === "Configurações";
+  const [fontSettings, showFontSettings] = useState(false);
+  const showingFonts = showingSettings && fontSettings;
+  const [accountSettings, showAccountSettings] = useState(false);
+  const showingAccount = showingSettings && accountSettings;
+  const [accountBusy, setAccountBusy] = useState(false);
+  async function accountTask(run: () => Promise<void>) {
+    setAccountBusy(true);
+    try { await run(); } finally { setAccountBusy(false); }
+  }
+  const [removing, setRemoving] = useState(false);
+  const [animatedOpening, setAnimatedOpening] = useState(openingAnimation);
+  const userFonts = useUserFonts();
+  const [fontNotice, setFontNotice] = useState("");
+  const [fontBusy, setFontBusy] = useState(false);
+  async function fontTask(run: () => Promise<string>) {
+    setFontBusy(true);
+    setFontNotice("");
+    try { setFontNotice(await run()); }
+    catch (cause) { setFontNotice(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setFontBusy(false); }
+  }
   const [query, search] = useState("");
   const [filter, setFilter] = useState("Todos");
   const [details, setDetails] = useState(() => loadLibrary().books ?? {});
@@ -95,6 +139,7 @@ export default function Library({ books, importing, opening, status, onImport, o
   const [selected, setSelected] = useState("");
   const [actions, setActions] = useState<Book | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [seriesDraft, setSeriesDraft] = useState("");
   const [error, setError] = useState("");
@@ -112,6 +157,8 @@ export default function Library({ books, importing, opening, status, onImport, o
     if ((section === "Para ler" || section === "Lidos") && statusOf(book) !== section) return false;
     if (section === "Coleções" && members && !members.includes(book.id)) return false;
     if (grouping && (!groupOf(book) || (group && groupOf(book) !== group))) return false;
+    if (filter === "Baixados") return book.downloaded;
+    if (filter === "Não baixados") return !book.downloaded;
     return filter === "Todos" || statusOf(book) === filter;
   });
   const filtered = scoped.filter(book => norm([book.title, book.author, details[book.id]?.series].join(" ")).includes(needle));
@@ -121,7 +168,34 @@ export default function Library({ books, importing, opening, status, onImport, o
     const direction = order === "progress-asc" ? 1 : -1;
     filtered.sort((a, b) => direction * ((details[a.id]?.progress ?? 0) - (details[b.id]?.progress ?? 0)));
   }
+  // Books only in Google Drive come last, under their own marker.
+  const local = filtered.filter(book => book.downloaded);
+  const remote = filtered.filter(book => !book.downloaded);
   const groups = [...new Set(filtered.map(groupOf))].sort((a, b) => a.localeCompare(b, "pt"));
+  const shelfClass = view.mode === "list" ? "books list" : view.mode === "gridThree" ? "books books-three" : "books";
+  const card = (book: Book) => {
+    const progress = details[book.id]?.progress;
+    const loading = downloads[book.id];
+    return <article key={book.id}>
+      <button className="book" disabled={opening} data-preview={!book.downloaded || undefined}
+        aria-label={book.downloaded ? undefined : book.title + (loading == null ? ", no Google Drive, toque para baixar" : ", baixando " + loading + "%")} onClick={() => onOpen(book)}>
+        {book.cover ? <img alt="" src={book.cover} loading="lazy"/> :
+          <span className="placeholder" aria-hidden="true">{book.title.slice(0, 1)}</span>}
+        {!book.downloaded && <span className="book-cloud" title={loading == null ? "No Google Drive, toque para baixar" : "Baixando…"} data-loading={loading == null ? undefined : loading > 0 ? "progress" : "waiting"}>
+          {loading == null ? <Icon name="cloudDown"/> : <svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="8.5" pathLength="100" strokeDasharray={loading > 0 ? loading + " 100" : "30 100"}/>
+          </svg>}
+        </span>}
+        <span className="book-info"><strong>{book.title}</strong><em>{authorOf(book)}</em></span>
+      </button>
+      <button className="edit icon-button" aria-label={"Opções de " + book.title} onClick={() => {
+        setConfirmDelete(false); setConfirmRemove(false); setError(""); setActions(book); setSeriesDraft(details[book.id]?.series ?? "");
+      }}><Icon name="more"/></button>
+      {progress != null && <div className="book-progress">
+        <progress value={progress} max={100} aria-label={"Progresso de " + book.title}/><span>{progress}%</span>
+      </div>}
+    </article>;
+  };
   function changeView(next: typeof view) {
     try { updateLibrary({ view: next }); setView(next); setError(""); }
     catch (e) { setError(String(e)); }
@@ -135,7 +209,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     } catch (e) { setError(String(e)); return false; }
   }
   function navigate(next: Section) {
-    showAppearanceSettings(false); setSection(next); setGroup(""); search(""); setFilter("Todos"); drawer.current?.close();
+    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); setFontNotice(""); setSection(next); setGroup(""); search(""); setFilter("Todos"); drawer.current?.close();
   }
   return (
     <div className="library" onDragOver={e => e.preventDefault()} onDrop={e => {
@@ -143,17 +217,19 @@ export default function Library({ books, importing, opening, status, onImport, o
       if (!importing && !onReturnToReader) onImport(Array.from(e.dataTransfer.files));
     }}>
       <header className="topbar">
-        <button className="icon-button" aria-label={onReturnToReader ? "Voltar ao livro" : appearanceSettings ? "Voltar às configurações" :
+        <button className="icon-button" aria-label={onReturnToReader ? "Voltar ao livro" : appearanceSettings || showingFonts || showingAccount ? "Voltar às configurações" :
           showingSettings ? "Voltar à biblioteca" : "Abrir menu lateral"}
           onClick={() => {
             if (onReturnToReader) onReturnToReader();
             else if (appearanceSettings) showAppearanceSettings(false);
+            else if (showingFonts) { showFontSettings(false); setFontNotice(""); }
+            else if (showingAccount) showAccountSettings(false);
             else if (showingSettings) navigate("Biblioteca");
             else drawer.current?.showModal();
           }}>
           <Icon name={showingAppearance || showingSettings ? "back" : "menu"}/>
         </button>
-        <h1>{showingAppearance ? "Aparências" : section}</h1>
+        <h1>{showingAppearance ? "Cores" : showingFonts ? "Fontes" : showingAccount ? "Conta" : section}</h1>
         {!showingAppearance && !showingSettings && <button className="icon-button top-actions" aria-label="Mais opções" popoverTarget="library-import"
           onClick={e => {
             const bounds = e.currentTarget.getBoundingClientRect();
@@ -180,24 +256,103 @@ export default function Library({ books, importing, opening, status, onImport, o
         </nav>
       </dialog>
       <main className="shelf">
-        {showingAppearance ? <Suspense fallback={<p role="status">Carregando aparências…</p>}>
+        {showingAppearance ? <Suspense fallback={<p role="status">Carregando cores…</p>}>
           <AppearancePresets key={onReturnToReader ? "reader" : "settings"}/>
-        </Suspense> : showingSettings ? <div className="settings">
+        </Suspense> : showingAccount ? <div className="settings">
+          <section aria-labelledby="account-google">
+            <h2 id="account-google">Conta Google</h2>
+            <div className="settings-card">
+              <div className="settings-account">
+                <span className="settings-icon"><Icon name={account ? "account" : "cloudOff"}/></span>
+                <span className="settings-label">{account ?? "Nenhuma conta conectada"}
+                  <small>{account ? "Os livros ficam na pasta Códice do Google Drive desta conta." : "Os livros ficam só neste aparelho."}</small>
+                </span>
+              </div>
+              {accountAvailable ? <>
+                <button className="settings-link" disabled={accountBusy} onClick={() => void accountTask(onConnect)}>
+                  <span className="settings-icon"><Icon name="person"/></span>
+                  <span className="settings-label">{account ? "Trocar de conta" : "Conectar uma conta"}
+                    <small>{account ? "Escolher outra conta Google" : "Guardar os livros no Google Drive"}</small>
+                  </span>
+                  <Icon name="forward"/>
+                </button>
+                {account && <button className="settings-link" disabled={accountBusy || syncing} onClick={() => void accountTask(onSync)}>
+                  <span className="settings-icon"><Icon name="cloud"/></span>
+                  <span className="settings-label">{syncing ? "Sincronizando…" : "Sincronizar agora"}
+                    <small>Também dá para puxar a biblioteca para baixo</small>
+                  </span>
+                </button>}
+                {account && <button className="settings-link settings-danger" disabled={accountBusy} onClick={() => void accountTask(onDisconnect)}>
+                  <span className="settings-icon"><Icon name="cloudOff"/></span>
+                  <span className="settings-label">Desconectar
+                    <small>Os livros baixados continuam neste aparelho; os do Drive não são apagados</small>
+                  </span>
+                </button>}
+              </> : <p className="settings-notice">A conta Google por enquanto só está disponível no Android.</p>}
+            </div>
+            <p className="settings-notice">Na pasta “Códice” do Drive ficam só os livros. O progresso, as citações, os marcadores e as cores das páginas são guardados numa área oculta do Drive, só do Códice, e acompanham você em outros aparelhos.</p>
+          </section>
+        </div> : showingFonts ? <div className="settings">
+          <section aria-label="Fontes">
+            <div className="settings-card">
+              {builtinFonts.map(font => <div key={font.value} className="settings-font">
+                <span className="settings-label" style={{ fontFamily: font.value }}>{font.label}<small>Padrão do app</small></span>
+              </div>)}
+              {userFonts.map(font => <div key={font.family} className="settings-font">
+                <span className="settings-label">{font.family}<small>{font.files === 1 ? "Importada" : `Importada · ${font.files} estilos`}</small></span>
+                <button type="button" className="settings-font-delete" aria-label={"Excluir a fonte " + font.family} disabled={fontBusy}
+                  onClick={() => void fontTask(async () => { await deleteFont(font.family); return "Fonte " + font.family + " excluída."; })}>
+                  <Icon name="trash"/>
+                </button>
+              </div>)}
+              <button className="settings-link" disabled={fontBusy} onClick={() => void fontTask(async () => {
+                const file = await pickFontFile();
+                return file ? "Fonte " + await importFont(file) + " importada." : "";
+              })}>
+                <span className="settings-icon"><Icon name="import"/></span>
+                <span className="settings-label">Importar fonte<small>Arquivo .ttf ou .otf</small></span>
+              </button>
+            </div>
+            {fontNotice && <p className="settings-notice" role="status">{fontNotice}</p>}
+          </section>
+        </div> : showingSettings ? <div className="settings">
+          <section aria-labelledby="library-settings-account">
+            <h2 id="library-settings-account">Conta</h2>
+            <div className="settings-card">
+              <button className="settings-link" onClick={() => showAccountSettings(true)}>
+                <span className="settings-icon"><Icon name="account"/></span>
+                <span className="settings-label">Conta<small>{account ?? "Conectar ao Google Drive"}</small></span>
+                <Icon name="forward"/>
+              </button>
+            </div>
+          </section>
           <section aria-labelledby="library-settings-reading">
             <h2 id="library-settings-reading">Leitura</h2>
             <div className="settings-card">
               <button className="settings-link" onClick={() => showAppearanceSettings(true)}>
                 <span className="settings-icon"><Icon name="appearance"/></span>
-                <span className="settings-label">Aparências<small>Cores da página e do texto</small></span>
+                <span className="settings-label">Cores<small>Predefinições da página e do texto</small></span>
+                <Icon name="forward"/>
+              </button>
+              <button className="settings-link" role="switch" aria-checked={animatedOpening}
+                onClick={() => { setOpeningAnimation(!animatedOpening); setAnimatedOpening(!animatedOpening); }}>
+                <span className="settings-icon"><Icon name="openBook"/></span>
+                <span className="settings-label">Animação de abertura<small>Páginas folheadas ao abrir um livro</small></span>
+                <span className="settings-switch" aria-hidden="true"/>
+              </button>
+              <button className="settings-link" onClick={() => showFontSettings(true)}>
+                <span className="settings-icon"><Icon name="font"/></span>
+                <span className="settings-label">Fontes<small>Importar e excluir fontes</small></span>
                 <Icon name="forward"/>
               </button>
             </div>
           </section>
         </div> : <>
+          {account && <PullToRefresh syncing={syncing} onRefresh={onSync}/>}
           <label className="library-search"><Icon name="search"/><input type="search" aria-label="Buscar na biblioteca"
             placeholder="Buscar na biblioteca" value={query} onChange={e => search(e.target.value)}/></label>
           <div className="filters">
-            <Choice label="Filtrar livros" value={filter} options={filters} onChange={setFilter} icon={<Icon name="filter"/>} compact/>
+            <Choice label="Filtrar livros" value={filter} options={account || books.some(book => !book.downloaded) ? driveFilters : filters} onChange={setFilter} icon={<Icon name="filter"/>} compact/>
             <Choice label="Ordenar livros" value={order} options={orders} onChange={order => changeView({ ...view, order })} icon={<Icon name="sort"/>} compact/>
             <Picker label="Visualização" className="view-toggle" trigger={<Icon name={view.mode}/>}>
               {close => <div className="view-options">
@@ -221,34 +376,21 @@ export default function Library({ books, importing, opening, status, onImport, o
             {section === "Séries" && books.length > 0 && !query && <p>Abra o menu de um livro para definir a série.</p>}
           </div> : grouping && !group ? <ul className="library-groups">
             {groups.map(name => <li key={name}><button onClick={() => setGroup(name)}>{name} <span>{filtered.filter(book => groupOf(book) === name).length}</span></button></li>)}
-          </ul> : <div className={view.mode === "list" ? "books list" : view.mode === "gridThree" ? "books books-three" : "books"}>
-            {filtered.map(book => {
-              const progress = details[book.id]?.progress;
-              return <article key={book.id}>
-                <button className="book" disabled={opening} onClick={() => onOpen(book)}>
-                  {book.cover ? <img alt="" src={book.cover} loading="lazy"/> :
-                    <span className="placeholder" aria-hidden="true">{book.title.slice(0, 1)}</span>}
-                  <span className="book-info"><strong>{book.title}</strong><em>{authorOf(book)}</em></span>
-                </button>
-                <button className="edit icon-button" aria-label={"Opções de " + book.title} onClick={() => {
-                  setConfirmDelete(false); setError(""); setActions(book); setSeriesDraft(details[book.id]?.series ?? "");
-                }}><Icon name="more"/></button>
-                {progress != null && <div className="book-progress">
-                  <progress value={progress} max={100} aria-label={"Progresso de " + book.title}/><span>{progress}%</span>
-                </div>}
-              </article>;
-            })}
-          </div>}
+          </ul> : <>
+            {local.length > 0 && <div className={shelfClass}>{local.map(card)}</div>}
+            {remote.length > 0 && local.length > 0 && <h2 className="books-divider"><Icon name="cloud"/>Não baixados <span>{remote.length}</span></h2>}
+            {remote.length > 0 && <div className={shelfClass}>{remote.map(card)}</div>}
+          </>}
         </>}
         {error && !actions && <p role="alert">{error}</p>}
       </main>
-      {actions && <dialog className="book-sheet book-actions" aria-label={confirmDelete ? "Excluir livro" : "Opções de " + actions.title}
-        ref={el => { if (el && !el.open) el.showModal(); }} onCancel={e => { e.preventDefault(); if (!deleting) { if (confirmDelete) setConfirmDelete(false); else setActions(null); } }}
-        onClick={e => { if (!deleting && e.target === e.currentTarget) setActions(null); }}>
+      {actions && <dialog className="book-sheet book-actions" aria-label={confirmDelete ? "Excluir livro" : confirmRemove ? "Remover download" : "Opções de " + actions.title}
+        ref={el => { if (el && !el.open) el.showModal(); }} onCancel={e => { e.preventDefault(); if (!deleting && !removing) { if (confirmDelete) setConfirmDelete(false); else if (confirmRemove) setConfirmRemove(false); else setActions(null); } }}
+        onClick={e => { if (!deleting && !removing && e.target === e.currentTarget) setActions(null); }}>
         <div className="sheet-content">
           {confirmDelete ? <>
             <header className="sheet-header"><h2>Excluir livro?</h2></header>
-            <p>“{actions.title}” será removido da biblioteca junto com o progresso, marcadores e citações.</p>
+            <p>“{actions.title}” será removido da biblioteca junto com o progresso, marcadores e citações{actions.onDrive ? ", e o arquivo vai para a lixeira do Google Drive" : ""}.</p>
             <div className="sheet-actions">
               <button disabled={deleting} onClick={() => { setConfirmDelete(false); setError(""); }}>Cancelar</button>
               <button className="book-delete" disabled={deleting} onClick={async () => {
@@ -269,6 +411,19 @@ export default function Library({ books, importing, opening, status, onImport, o
                 }
               }}>Excluir livro</button>
             </div>
+          </> : confirmRemove ? <>
+            <header className="sheet-header"><h2>Remover download?</h2></header>
+            <p>O arquivo de “{actions.title}” sai deste aparelho e continua no Google Drive. O progresso, os marcadores e as citações ficam salvos; para ler de novo, toque no livro para baixá-lo.</p>
+            <div className="sheet-actions">
+              <button disabled={removing} onClick={() => { setConfirmRemove(false); setError(""); }}>Cancelar</button>
+              <button disabled={removing} onClick={async () => {
+                setRemoving(true);
+                setError("");
+                try { await onRemoveDownload(actions); setActions(null); }
+                catch (cause) { setError(String(cause)); }
+                finally { setRemoving(false); }
+              }}><Icon name="cloudOff"/>Remover download</button>
+            </div>
           </> : <>
           <header className="sheet-header">
             {actions.cover && <img src={actions.cover} alt=""/>}
@@ -279,6 +434,7 @@ export default function Library({ books, importing, opening, status, onImport, o
           </header>
           <div className="sheet-actions">
             <button onClick={() => { setActions(null); onEdit(actions); }}><Icon name="pencil"/>Editar metadados</button>
+            {actions.downloaded && actions.onDrive && <button onClick={() => { setError(""); setConfirmRemove(true); }}><Icon name="cloudOff"/>Remover download</button>}
             <button className="book-delete" onClick={() => { setError(""); setConfirmDelete(true); }}><Icon name="trash"/>Excluir livro</button>
           </div>
           <div className="sheet-status">Status de leitura

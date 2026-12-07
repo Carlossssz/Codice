@@ -11,26 +11,34 @@ import { isTauri } from "@tauri-apps/api/core";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import Library from "./library/Library";
 import BookEditor from "./library/BookEditor";
-import { updateBookDetails } from "./library/libraryState";
+import { loadBookStates, seedBookStates, updateBookDetails } from "./library/libraryState";
 import { listenForAndroidRead, refreshWidgets } from "./library/android";
 import {
   listBooks,
   deleteBook,
   importBook,
   importReceivedBook,
-  readBook,
   savePosition,
   type Book,
 } from "./library/catalog";
+import { cloudAccount, downloadBook, drivePending, removeDownload, setCloudAccount, syncDrive, trashOnDrive } from "./library/cloud";
+import { connectGoogle, disconnectGoogle, googleAvailable, GoogleCancelled } from "./library/google";
+import { Welcome, welcomeSeen } from "./library/Welcome";
 import "./style.css";
+import { BookPortal } from "./reader/BookPortal";
+import { ErrorBoundary } from "./ErrorBoundary";
 const loadReader = () => import("./reader/Reader");
 const Reader = lazy(loadReader);
 const transferShare = .55;
 
-async function preparePages(id: string, bytes: ArrayBuffer, report: (fraction: number) => void) {
-  report(transferShare);
-  const { prepareImportedPages } = await import("./reader/pagination");
-  return prepareImportedPages(id, bytes, fraction => report(transferShare + (1 - transferShare) * fraction));
+/** Errors of a sync that never reached Google: the phone is offline. */
+const offlineError = /Sem conexão/;
+
+// The reading engine paginates the whole book when it opens, so imports no
+// longer measure pages ahead of time.
+async function preparePages(_id: string, _bytes: ArrayBuffer, report: (fraction: number) => void) {
+  report(1);
+  return null;
 }
 
 type ImportProgress = { name: string; percent: number | null };
@@ -52,10 +60,7 @@ function ImportIndicator({ name, percent }: ImportProgress) {
 
 function App() {
   const [books, setBooks] = useState<Book[]>([]);
-  const [opened, setOpened] = useState<{
-    book: Book;
-    bytes: ArrayBuffer;
-  } | null>(null);
+  const [opened, setOpened] = useState<{ book: Book } | null>(null);
   const [editing, setEditing] = useState<Book | null>(null);
   const [readerSettings, setReaderSettings] = useState(false);
   const [libraryVisit, setLibraryVisit] = useState(0);
@@ -64,12 +69,136 @@ function App() {
   const [importing, setImporting] = useState<ImportProgress | null>(null);
   const [receivingImport, setReceivingImport] = useState<ImportProgress | null>(null);
   const [errorNotice, setErrorNotice] = useState<{ title: string; message: string } | null>(null);
+  // Short messages that go away by themselves, such as having no internet.
+  const [toast, setToast] = useState<{ text: string; key: number } | null>(null);
+  const flash = useCallback((text: string) => setToast({ text, key: Date.now() }), []);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  // Books being downloaded from Google Drive, with their percentage.
+  const [downloads, setDownloads] = useState<Record<string, number>>({});
+  const downloading = useRef(new Set<string>());
   const [writeError, setWriteError] = useState("");
   const writes = useRef(Promise.resolve());
   const pending = useRef<{ id: string; cfi: string } | null>(null);
   const refresh = useCallback(async () => {
     setBooks(await listBooks());
     refreshWidgets();
+  }, []);
+
+  // Google Drive: the connected account, and a sync on every start, after
+  // each change to the library and when the library is pulled down.
+  const [account, setAccount] = useState<string | null>(null);
+  const accountRef = useRef<string | null>(null);
+  const [welcome, setWelcome] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const syncRun = useRef<{ done: Promise<void>; again: boolean } | null>(null);
+  const changeAccount = useCallback((next: string | null) => { accountRef.current = next; setAccount(next); }, []);
+  // A sync that could not reach Google waits for the connection to come back:
+  // the changes stay marked in the database, and Android tells the page when
+  // the network returns, so nothing runs in the meantime.
+  const offlinePending = useRef(false);
+  const lastSync = useRef(0);
+  const sync = useCallback((quiet = false): Promise<void> => {
+    if (!accountRef.current) return Promise.resolve();
+    if (quiet && !navigator.onLine) { offlinePending.current = true; return Promise.resolve(); }
+    // A change made during a sync is sent by one more round right after it.
+    if (syncRun.current) { syncRun.current.again = true; return syncRun.current.done; }
+    setSyncing(true);
+    const run = { again: false, done: Promise.resolve() };
+    run.done = (async () => {
+      try {
+        do {
+          run.again = false;
+          const current = accountRef.current;
+          if (!current) break;
+          offlinePending.current = false;
+          const report = await syncDrive(current);
+          lastSync.current = Date.now();
+          if (report.reading) await loadBookStates();
+          await refresh();
+          const offline = report.failed.length > 0 && report.failed.every(failure => offlineError.test(failure));
+          if (offline) offlinePending.current = true;
+          if (offline) { if (!quiet) flash("Sem internet para sincronizar."); }
+          else if (report.failed.length) setErrorNotice({ title: "Alguns livros não foram sincronizados", message: report.failed.join("\n") });
+        } while (run.again);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        if (offlineError.test(message)) offlinePending.current = true;
+        if (offlineError.test(message)) { if (!quiet) flash("Sem internet para sincronizar."); }
+        else setErrorNotice({ title: "Falha na sincronização com o Google Drive", message });
+      } finally {
+        syncRun.current = null;
+        setSyncing(false);
+      }
+    })();
+    syncRun.current = run;
+    return run.done;
+  }, [refresh, flash]);
+  // Reading, quotes and colors reach Drive when there is something to send:
+  // on leaving a book or the app. Coming back after a while brings what other
+  // devices sent meanwhile.
+  const syncIfPending = useCallback(() => {
+    if (!accountRef.current) return;
+    drivePending().then(pending => { if (pending) void sync(true); }).catch(() => undefined);
+  }, [sync]);
+  useEffect(() => {
+    const retry = () => {
+      if (document.visibilityState === "hidden") { syncIfPending(); return; }
+      if (!navigator.onLine) return;
+      if (offlinePending.current || Date.now() - lastSync.current > 5 * 60_000) void sync(true);
+    };
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", retry);
+    return () => { window.removeEventListener("online", retry); document.removeEventListener("visibilitychange", retry); };
+  }, [sync, syncIfPending]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    cloudAccount().then(async saved => {
+      await seedBookStates().catch(() => undefined);
+      changeAccount(saved);
+      if (saved) void sync(true);
+      else if (googleAvailable() && !welcomeSeen()) setWelcome(true);
+    }).catch(e => setErrorNotice({ title: "Falha ao ler a conta Google", message: String(e) }));
+  }, [changeAccount, sync]);
+  const connectAccount = useCallback(async () => {
+    try {
+      const chosen = await connectGoogle(accountRef.current);
+      await setCloudAccount(chosen);
+      changeAccount(chosen);
+      setWelcome(false);
+      await refresh();
+      void sync();
+    } catch (e) {
+      if (!(e instanceof GoogleCancelled)) setErrorNotice({ title: "Falha ao conectar a conta Google", message: e instanceof Error ? e.message : String(e) });
+    }
+  }, [changeAccount, refresh, sync]);
+  const disconnectAccount = useCallback(async () => {
+    const current = accountRef.current;
+    if (!current) return;
+    try {
+      await syncRun.current?.done;
+      await disconnectGoogle(current);
+      await setCloudAccount(null);
+      changeAccount(null);
+      await refresh();
+    } catch (e) {
+      setErrorNotice({ title: "Falha ao desconectar a conta", message: String(e) });
+    }
+  }, [changeAccount, refresh]);
+  /** The book with its EPUB on the device, downloaded from Drive if needed. */
+  const ensureDownloaded = useCallback(async (book: Book, report?: (percent: number) => void) => {
+    if (book.downloaded) return book;
+    const current = accountRef.current;
+    if (!current || !book.onDrive) throw new Error("Conecte a conta Google para baixar este livro.");
+    report?.(0);
+    await downloadBook(current, book.id, fraction => report?.(Math.min(99, Math.round(fraction * 100))));
+    const catalog = await listBooks();
+    setBooks(catalog);
+    refreshWidgets();
+    return catalog.find(item => item.id === book.id) ?? { ...book, downloaded: true };
   }, []);
   const flushPosition = useCallback(async () => {
     await writes.current;
@@ -92,25 +221,29 @@ function App() {
             setReceivingImport({ name: source.name, percent: Math.min(99, Math.round(fraction * 100)) });
           }
         };
-        const { id, bytes } = source.kind === "epub"
+        const { id } = source.kind === "epub"
           ? await importReceivedBook(source.token, source.name, fraction => report(fraction * transferShare),
             (id, bytes) => preparePages(id, bytes, report))
-          : { id: source.id, bytes: await readBook(source.id) };
+          : { id: source.id };
         const catalog = await listBooks();
-        const book = catalog.find(item => item.id === id);
-        if (!book) throw new Error("Livro ausente da biblioteca.");
+        const found = catalog.find(item => item.id === id);
+        if (!found) throw new Error("Livro ausente da biblioteca.");
         if (request !== sequence) return;
         setBooks(catalog);
         refreshWidgets();
+        if (source.kind === "epub") void sync(true);
+        const book = await ensureDownloaded(found);
+        if (request !== sequence) return;
         if (intent !== openIntent.current) return;
         await flushPosition();
         if (request !== sequence || intent !== openIntent.current) return;
         setWriteError("");
         setEditing(null);
         setReaderSettings(false);
-        setOpened(current => current?.book.id === book.id ? current : { book, bytes });
+        setOpened(current => current?.book.id === book.id ? current : { book });
       } catch (error) {
-        if (request === sequence) {
+        if (request === sequence && offlineError.test(String(error))) flash("Sem internet para baixar o livro.");
+        else if (request === sequence) {
           setErrorNotice({ title: source.kind === "book" ? "Falha ao abrir o livro" : "Falha na importação",
             message: error instanceof Error ? error.message : String(error) });
         }
@@ -119,7 +252,7 @@ function App() {
       }
     });
     return () => { sequence++; disconnect?.(); };
-  }, [flushPosition]);
+  }, [flushPosition, ensureDownloaded, sync, flash]);
   useEffect(() => {
     if (isTauri()) refresh().catch(e => setErrorNotice({ title: "Falha ao carregar a biblioteca", message: String(e) }));
   }, [refresh]);
@@ -152,7 +285,7 @@ function App() {
       completed += size;
     }
     try {
-      if (imported) await refresh();
+      if (imported) { await refresh(); void sync(true); }
     } catch (e) {
       errors.push(String(e));
     } finally {
@@ -162,19 +295,43 @@ function App() {
     }
   }
   const [openingBook, setOpeningBook] = useState(false);
+  const [openingStatus, setOpeningStatus] = useState("Abrindo o livro…");
   async function open(book: Book) {
     if (openingBook) return;
     const intent = ++openIntent.current;
     setOpeningBook(true);
+    setOpeningStatus("Abrindo o livro…");
     try {
-      const [bytes] = await Promise.all([readBook(book.id), loadReader()]);
+      const local = await ensureDownloaded(book, percent => {
+        if (intent === openIntent.current) setOpeningStatus(`Baixando do Google Drive… ${percent}%`);
+      });
+      if (intent !== openIntent.current) return;
+      setOpeningStatus("Abrindo o livro…");
+      await loadReader();
       if (intent !== openIntent.current) return;
       setWriteError("");
-      setOpened({ book, bytes });
+      setOpened({ book: local });
     } catch (e) {
-      setErrorNotice({ title: "Falha ao abrir o livro", message: String(e) });
+      if (offlineError.test(String(e))) flash("Sem internet para baixar o livro.");
+      else setErrorNotice({ title: "Falha ao abrir o livro", message: String(e) });
     } finally {
       setOpeningBook(false);
+    }
+  }
+  /** A book only in Google Drive is downloaded when touched, not opened. */
+  async function download(book: Book) {
+    if (downloading.current.has(book.id)) return;
+    if (!navigator.onLine) { flash("Sem internet para baixar o livro."); return; }
+    downloading.current.add(book.id);
+    setDownloads(current => ({ ...current, [book.id]: 0 }));
+    try {
+      await ensureDownloaded(book, percent => setDownloads(current => ({ ...current, [book.id]: percent })));
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      flash(offlineError.test(message) ? "Sem internet para baixar o livro." : `Falha ao baixar “${book.title}”. ${message}`);
+    } finally {
+      downloading.current.delete(book.id);
+      setDownloads(current => { const next = { ...current }; delete next[book.id]; return next; });
     }
   }
   const bookId = opened?.book.id;
@@ -209,13 +366,14 @@ function App() {
       setOpened(null);
       setReaderSettings(false);
       await refresh();
+      syncIfPending();
     } catch (e) {
       setErrorNotice({ title: "Falha ao voltar à biblioteca", message: String(e) });
       setWriteError(String(e));
     } finally {
       closing.current = false;
     }
-  }, [flushPosition, refresh]);
+  }, [flushPosition, refresh, syncIfPending]);
   useEffect(() => {
     if (!opened || !isTauri() || !/Android/i.test(navigator.userAgent)) return;
     let active = true;
@@ -245,7 +403,10 @@ function App() {
   const importProgress = importing ?? receivingImport;
   return (
     <>
-      {openingBook && <div className="library-opening" role="status">Abrindo o livro…</div>}
+      {openingBook && <div className="library-opening">
+        <BookPortal leaving={false} status={openingStatus} error=""
+          onBack={() => { openIntent.current++; setOpeningBook(false); }}/>
+      </div>}
       <div inert={openingBook} hidden={!!opened && !readerSettings} className={readerSettings ? "reader-settings-route" : undefined}>
         <Library
           key={libraryVisit}
@@ -254,24 +415,44 @@ function App() {
           opening={openingBook || !isTauri()}
           status={isTauri() ? "" : "Abra o aplicativo Códice para acessar a biblioteca local."}
           onImport={importFiles}
-          onOpen={open}
+          onOpen={book => void (book.downloaded ? open(book) : download(book))}
+          downloads={downloads}
           onEdit={setEditing}
           onDelete={async book => {
             await deleteBook(book.id);
             setBooks(current => current.filter(item => item.id !== book.id));
             refreshWidgets();
+            // Its Drive files go to the Drive trash now, or on the next sync.
+            const current = accountRef.current;
+            if (current) void trashOnDrive(current).catch(() => undefined);
           }}
+          onRemoveDownload={async book => {
+            await removeDownload(book.id);
+            await refresh();
+          }}
+          account={account}
+          accountAvailable={googleAvailable()}
+          syncing={syncing}
+          onSync={() => sync()}
+          onConnect={connectAccount}
+          onDisconnect={disconnectAccount}
           onReturnToReader={readerSettings ? () => setReaderSettings(false) : undefined}
         />
       </div>
       {opened && (
       <div inert={readerSettings}>
-      <Suspense fallback={<p role="status">Abrindo o leitor…</p>}>
+      <Suspense fallback={<div className="library-opening">
+        <BookPortal leaving={false} status="Abrindo o leitor…" error="" intro={false} onBack={() => void close()}/>
+      </div>}>
         {writeError && <p role="alert">{writeError}</p>}
+        <ErrorBoundary key={opened.book.id} fallback={message => <div className="library-opening">
+          <BookPortal leaving={false} status="" intro={false} onBack={() => void close()}
+            error={"O leitor encontrou um erro e foi fechado. " + message}/>
+        </div>}>
         <Reader
           key={opened.book.id}
           bookId={opened.book.id}
-          bytes={opened.bytes}
+          title={opened.book.title}
           initialCfi={opened.book.cfi}
           onPosition={record}
           onProgress={recordProgress}
@@ -279,22 +460,33 @@ function App() {
           onCreatePreset={() => setReaderSettings(true)}
           appearanceSettingsOpen={readerSettings}
         />
+        </ErrorBoundary>
       </Suspense>
       </div>
       )}
       {editing && (
         <BookEditor
           book={editing}
-          refresh={refresh}
+          refresh={async () => { await refresh(); void sync(true); }}
           close={() => setEditing(null)}
         />
       )}
       {!opened && !openingBook && importProgress && <ImportIndicator {...importProgress}/>}
+      {welcome && !opened && <Welcome onConnect={connectAccount} onSkip={() => setWelcome(false)}/>}
       {errorNotice && <div className="app-error-toast">
         <div role="alert"><strong>{errorNotice.title}</strong><p>{errorNotice.message}</p></div>
         <button type="button" aria-label="Fechar aviso" onClick={() => setErrorNotice(null)}>×</button>
       </div>}
+      {toast && <div key={toast.key} className="app-toast" role="status">{toast.text}</div>}
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+// Anything else that fails reloads the app on the way back to the library.
+createRoot(document.getElementById("root")!).render(
+  <ErrorBoundary fallback={message => <div className="library-opening">
+    <BookPortal leaving={false} status="" intro={false} onBack={() => location.reload()}
+      error={"O Códice encontrou um erro. " + message}/>
+  </div>}>
+    <App />
+  </ErrorBoundary>,
+);

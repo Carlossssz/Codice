@@ -20,6 +20,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 
 class MainActivity : TauriActivity() {
   private val pendingReads = arrayListOf<String>()
@@ -27,6 +28,8 @@ class MainActivity : TauriActivity() {
   private var previousZoomSupport: Boolean? = null
   private var customTextSelection = false
   private var readerWebView: WebView? = null
+  // Replies reach the page through the channel it opened with "ready".
+  private val google = GoogleAccount(this) { message -> runOnUiThread { channel?.postMessage(message) } }
 
   // WebView consumes selection-handle touches before its documents receive pointer events.
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -156,6 +159,10 @@ class MainActivity : TauriActivity() {
         }
         "reader-selection-custom" -> { customTextSelection = true }
         "reader-selection-default" -> { customTextSelection = false }
+        else -> {
+          val request = message.data?.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() }
+          if (request?.optString("kind") == "google") { channel = reply; google.handle(request) }
+        }
       }
     }
   }

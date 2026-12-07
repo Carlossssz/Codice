@@ -1,56 +1,66 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { EpubCFI, type Book, type Contents, type Location, type Rendition } from 'epubjs'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Appearance } from './Appearance'
 import { Search } from './Search'
-import { applyAppearance, attach, canSnapPage, defaults, openBook, readPageLocation, resizeRendition, selectedText, showPage, stabilizePageOffset, type Preferences } from './engine'
-import { displayPage, pageAt, pageTarget, usePageMap } from './pagination'
+import { defaults, type Preferences } from './engine'
+import {
+  PageCache, configHash, decodePosition, encodePosition, era, isLegacyCfi, layoutFor, pageOfRatio, paint, ratioOf, withSections,
+  type Chapter as OutlineItem, type Layout, type Link, type PageText, type Position, type SearchHit,
+} from './era'
 import { loadPreferences, savePreferences, searchWeb } from './preferences'
 import { listenToPage } from './gestures'
-import { listenForReaderTouches, setNativeSelectionMenu, setReaderFullscreen } from '../library/android'
+import { setNativeSelectionMenu, setReaderFullscreen } from '../library/android'
 import { PageSlider } from './PageSlider'
-import { cancelReveal, dragReveal, finishReveal, PagePreviews, resetPreviewMotion, slidePreviews } from './PagePreviews'
+import { PagePreviews, resetPreviewMotion, slidePreviews } from './PagePreviews'
+import { CurlTurn, type TurnPictures } from './pageCurl'
 import { ReaderIndex, chaptersFrom } from './ReaderIndex'
 import { addReadingItem, listReadingItems, removeReadingItem, type ReadingItem } from './readingItems'
-import { indexHighlights, paintHighlights } from './highlights'
+import { MarkIndex, marksOf, type MarkRect } from './highlights'
+import { MarkLayer } from './MarkLayer'
+import { BookPortal, exitTime } from './BookPortal'
 import { SelectionMenu } from './SelectionMenu'
-import { bindTouchSelection } from './touchSelection'
+import { bindPageSelection, boxesOf, locate, type PageSelection } from './selection'
+import { bindPageZoom } from './pageZoom'
 import './reader.css'
 
 export type ReaderProps = {
-  bytes: ArrayBuffer
-  bookId?: string
+  bookId: string
+  title: string
   initialCfi: string | null
-  onPosition: (cfi: string) => void
+  onPosition: (position: string) => void
   onProgress?: (percent: number) => void
   onClose: () => void
   onCreatePreset?: () => void
   appearanceSettingsOpen?: boolean
 }
 
-type Session = { book: Book; view: Rendition }
-type SeekDraft = {
-  page: number
-  origin: { page: number; total: number }
-  unit: 'Página' | 'Seção'
-  chapterOnly: boolean
-  map: Parameters<typeof pageTarget>[0]
-}
+/** The open book in one layout. Changing fonts, sizes or the screen makes a
+ * new session; the reading position carries over through its XPointer. */
+// `epoch` is the layout request that opened this session in the engine.
+type Session = { layout: Layout; hash: number; pages: number; cache: PageCache; outline: OutlineItem[]; epoch: number }
+type SeekDraft = { page: number; origin: { page: number; total: number } }
 
-export default function Reader({ bytes, bookId, initialCfi, onPosition, onProgress, onClose, onCreatePreset, appearanceSettingsOpen = false }: ReaderProps) {
+const searchColor = '#70c7f2'
+
+export default function Reader({ bookId, title, initialCfi, onPosition, onProgress, onClose, onCreatePreset, appearanceSettingsOpen = false }: ReaderProps) {
   const host = useRef<HTMLDivElement>(null)
-  const page = useRef<HTMLDivElement>(null)
+  const surfaceRef = useRef<HTMLDivElement>(null)
+  const canvas = useRef<HTMLCanvasElement>(null)
   const previewTrack = useRef<HTMLDivElement>(null)
+  const curlCanvas = useRef<HTMLCanvasElement>(null)
+  const curl = useRef<CurlTurn | null>(null)
+  // The page last painted into the reading canvas.
+  const painted = useRef<{ session: Session; page: number } | null>(null)
   const interactions = useRef<{
     tap: (fraction: number) => void; swipe: (towardRight: boolean) => void; drag: (offset: number | null) => void
+    go: (page: number) => void
   } | null>(null)
   const [session, setSession] = useState<Session | null>(null)
-  const [location, setLocation] = useState<Location | null>(null)
-  const [selection, setSelection] = useState<{ text: string; cfi: string; clear: () => void } | null>(null)
+  const [page, setPage] = useState(0)
+  const [selection, setSelection] = useState<(PageSelection & { page: number; clear: () => void }) | null>(null)
   const [prefs, setPrefs] = useState(defaults)
   const [panel, setPanel] = useState<'appearance' | 'search' | 'index' | null>(null)
   const [controls, showControls] = useState(false)
   const [error, setError] = useState('')
-  const [title, setTitle] = useState('')
   const [seekDraft, setSeekDraft] = useState<SeekDraft | null>(null)
   const [jumping, setJumping] = useState(false)
   const seekPreview = seekDraft?.page ?? null
@@ -60,49 +70,56 @@ export default function Reader({ bytes, bookId, initialCfi, onPosition, onProgre
   const [itemsError, setItemsError] = useState('')
   const [savingItem, setSavingItem] = useState(false)
   const [notice, setNotice] = useState('')
-  const choosingColor = useRef(false)
-  const selectionDocument = useRef<Document | null>(null)
-  const highlights = useMemo(() => indexHighlights(items), [items])
   const [ready, setReady] = useState(false)
-  const [chapterPreparing, setChapterPreparing] = useState(false)
-  const previewReady = useCallback(() => { setReady(true); setChapterPreparing(false) }, [])
   const [busy, setBusy] = useState(false)
   const [prefsReady, setPrefsReady] = useState(false)
-  const latest = useRef({ initialCfi, onPosition, prefs, highlights })
-  latest.current = { initialCfi, onPosition, prefs, highlights }
-  const turning = useRef(false)
-  const lock = useRef(false)
-  const seeking = useRef(false)
-  const seekRequest = useRef(0)
-  const appliedAppearance = useRef<Preferences | null>(null)
   const [layoutPending, setLayoutPending] = useState(false)
-  const reflowAnchor = useRef<string | null>(null)
-  const appearanceAnchor = useRef<string | null>(null)
-  const reflowQueue = useRef(Promise.resolve())
-  const position = useRef<Location | null>(null)
-  position.current = location
-  const pagination = usePageMap(bytes, bookId, host, prefs, ready && !!session && !layoutPending, location, seeking)
-  const globalPage = pageAt(pagination.map, location)
-  const currentMarker = items.find(item => !item.excerpt && item.cfi === location?.start.cfi)
-  const spine = useMemo(() => session?.book.packaging.spine.filter(entry => session.book.spine.get(entry.index)?.linear) ?? [], [session])
-  const sectionIndex = spine.findIndex(section => section.index === location?.start.index)
-  const sectionNavigation = pagination.failed && sectionIndex >= 0
-  const spreadSize = prefs.spread === 'always' ? 2 : 1
-  const displayed = location?.start.displayed
-  const seekPosition = globalPage ?? (sectionNavigation ? { page: sectionIndex + 1, total: spine.length } :
-    displayed ? { page: displayed.page, total: displayed.total } : null)
-  const seekUnit = sectionNavigation ? 'Seção' : 'Página'
-  const chapterOnly = !globalPage && !sectionNavigation
-  const sliderPosition = seekDraft?.origin ?? seekPosition
-  const sliderUnit = seekDraft?.unit ?? seekUnit
-  const sliderChapterOnly = seekDraft?.chapterOnly ?? chapterOnly
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null)
+  const [pageXPath, setPageXPath] = useState<string | null>(null)
+  const [itemPages, setItemPages] = useState<Map<number, number>>(new Map())
+  const [rects, setRects] = useState<MarkRect[]>([])
+  const [searchRects, setSearchRects] = useState<MarkRect[]>([])
+  const [links, setLinks] = useState<Link[]>([])
+  const selector = useRef<ReturnType<typeof bindPageSelection> | null>(null)
+  const zoomer = useRef<ReturnType<typeof bindPageZoom> | null>(null)
+  // The page zooms only in full screen, with nothing over it.
+  const zoomAllowed = useRef<() => boolean>(() => false)
+  const choosingColor = useRef(false)
+  const lock = useRef(false)
+  const seekRequest = useRef(0)
+  // The text anchor of the page on screen: an XPointer once the book is
+  // open, or the saved position before that.
+  const anchor = useRef<{ xPath?: string; ratio: number; legacy?: string }>({ ratio: 0 })
+  const latest = useRef({ onPosition, session, page })
+  latest.current = { onPosition, session, page }
+  const pageText = useRef<{ key: string; text: Promise<PageText> } | null>(null)
+  const searchQuery = useRef('')
+
+  // The engine counts spreads: with two columns, each of its pages shows two
+  // of the reader's pages side by side. The count shown to the reader is in
+  // single pages, as before.
+  const columns = session?.layout.columns ?? 1
+  const total = session?.pages ?? 0
+  const atStart = page <= 0
+  const atEnd = !!session && page + 1 >= total
+  const marks = useMemo(() => session ? new MarkIndex(bookId, marksOf(items)) : null, [bookId, session, items])
+  const markers = useMemo(() => items.filter(item => !item.excerpt), [items])
+  const currentMarker = markers.find(item => {
+    return itemPages.get(item.id) === page
+  })
+  const fakeLook = useMemo(() => ({ ink: prefs.ink, family: prefs.family, size: prefs.size, leading: prefs.leading,
+    justify: prefs.alignment === 'justify' || prefs.alignment === 'original', columns }), [prefs.ink, prefs.family, prefs.size, prefs.leading, prefs.alignment, columns])
   const paperStyle = { backgroundColor: prefs.paper, padding: `16px ${prefs.margins ? prefs.horizontalMargin : 0}px` }
-  const previewing = !layoutPending && controls && panel !== 'appearance' && !!location && !!host.current
-  const progress = globalPage && location && (location.atEnd ? 100 : Math.min(99, Math.round(100 * (globalPage.page - 1) / globalPage.total)))
+  const previewing = !layoutPending && controls && panel !== 'appearance' && !!session && !!size
+  const seekPosition = session ? { page: page * columns + 1, total: total * columns } : null
+  const sliderPosition = seekDraft?.origin ?? seekPosition
+  const progress = session && (atEnd ? 100 : Math.min(99, Math.round(100 * page / total)))
+  const chapters = useMemo(() => session ? chaptersFrom(session.outline) : [], [session])
+
   useEffect(() => {
     setReaderFullscreen(true)
-    return () => setReaderFullscreen(false)
-  }, [])
+    return () => { setReaderFullscreen(false); void era.close(bookId).catch(() => undefined) }
+  }, [bookId])
   useEffect(() => {
     setNativeSelectionMenu(appearanceSettingsOpen || !!panel)
     return () => setNativeSelectionMenu(true)
@@ -111,13 +128,20 @@ export default function Reader({ bytes, bookId, initialCfi, onPosition, onProgre
     if (typeof progress === 'number' && !scrubbing) onProgress?.(progress)
   }, [progress, onProgress, scrubbing])
   useEffect(() => {
-    if (!bookId) return
     let active = true
     listReadingItems(bookId).then(value => {
       if (active) { setItems(value); setItemsReady(true) }
     }).catch(cause => { if (active) setItemsError(String(cause)) })
     return () => { active = false }
   }, [bookId])
+  // The opening screen stays a moment after the first page is ready, to play
+  // its way into the book (BookPortal's leaving animation lasts 0.8 s).
+  const [portalGone, setPortalGone] = useState(false)
+  useEffect(() => {
+    if (!ready) { setPortalGone(false); return }
+    const timer = window.setTimeout(() => setPortalGone(true), exitTime + 350)
+    return () => window.clearTimeout(timer)
+  }, [ready])
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(''), 1600)
@@ -131,417 +155,371 @@ export default function Reader({ bytes, bookId, initialCfi, onPosition, onProgre
       .finally(() => { if (active) setPrefsReady(true) })
     return () => { active = false }
   }, [appearanceSettingsOpen])
+
+  // The saved position, read once when the reader mounts.
   useEffect(() => {
-    if (!prefsReady) return
-    let disposed = false
-    let book: Book | undefined
-    const target = host.current!
-    const surface = page.current!
-    let selectedContents: Contents | null = null
-    let touchRange: Range | null = null
-    const touchReaders = new Map<Contents, NonNullable<ReturnType<typeof bindTouchSelection>>>()
-    let selectionTimer = 0
-    let pressedPointer: number | null = null
-    let nativeTouchHeld = false
-    let pagePosition: { viewport: HTMLElement; left: number; top: number } | null = null
-    function rememberPagePosition() {
-      if (selectionDocument.current) return
-      const viewport = target.querySelector<HTMLElement>('.epub-container')
-      if (viewport) pagePosition = { viewport, left: viewport.scrollLeft, top: viewport.scrollTop }
+    const saved = decodePosition(initialCfi)
+    if (saved) anchor.current = { xPath: saved.xPath, ratio: saved.ratio }
+    else if (isLegacyCfi(initialCfi)) anchor.current = { ratio: 0, legacy: initialCfi! }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Pages are painted at the size of the page area.
+  useEffect(() => {
+    const target = host.current
+    if (!target) return
+    const measure = () => {
+      const width = target.clientWidth
+      const height = target.clientHeight
+      if (width > 0 && height > 0) setSize(current => current?.width === width && current.height === height ? current : { width, height })
     }
-    function restoreSelectedPage() {
-      if (!selectionDocument.current || !pagePosition) return
-      const { viewport, left, top } = pagePosition
-      // Android can scroll the oversized EPUB iframe into view when moving a selection handle.
-      if (viewport.scrollLeft !== left || viewport.scrollTop !== top) viewport.scrollTo(left, top)
-    }
-    function showSelectionAfterRelease() {
-      window.clearTimeout(selectionTimer)
-      if (!selectedContents || pressedPointer !== null || nativeTouchHeld || choosingColor.current) return
-      // A native selection update may arrive just after the finger leaves the handle.
-      selectionTimer = window.setTimeout(() => {
-        const contents = selectedContents
-        if (!contents || disposed) return
-        const selected = contents.document.getSelection()
-        const range = touchRange ?? (selected?.rangeCount ? selected.getRangeAt(0) : null)
-        const text = (touchRange?.toString() ?? selectedText(contents)).trim()
-        if (!range || !text) return
-        const clear = () => {
-          if (touchRange === range) touchReaders.get(contents)?.clear()
-          else if (selectedText(contents) === text) selected?.removeAllRanges()
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [])
+
+  // Open the book in the engine, and lay it out again whenever the page size
+  // or the typography changes. The page that holds the anchor is shown after.
+  const layoutRequest = useRef(0)
+  // The layout request the engine holds now. Page numbers from a session whose
+  // epoch differs belong to another layout and must not be sent to the engine.
+  const engineLayout = useRef(0)
+  // The page a new layout opened on, and the anchor that led there. Until the
+  // reader leaves that page, the anchor stays as it was: replacing it with the
+  // start of the page would move it back a little on every change of font or
+  // size, as ReadEra avoids by keeping its position until the page turns.
+  const landing = useRef<{ epoch: number; page: number; xPath: string } | null>(null)
+  useEffect(() => {
+    if (!prefsReady || !size) return
+    const layout = layoutFor(size.width, size.height, prefs)
+    const hash = configHash(layout)
+    const current = latest.current.session
+    if (current && JSON.stringify(current.layout) === JSON.stringify(layout)) return
+    const request = ++layoutRequest.current
+    const isCurrent = () => request === layoutRequest.current
+    // The page area settles a few pixels narrower right after the reader
+    // mounts (about 30 ms on the phone). Starting at once paginated the whole
+    // book twice; a short wait on the first layout lets that change cancel it.
+    const timer = window.setTimeout(async () => {
+      if (!isCurrent()) return
+      setLayoutPending(true)
+      engineLayout.current = request
+      try {
+        const { pages } = await era.open(bookId, layout)
+        if (!isCurrent()) return
+        let target = 0
+        let kept: string | null = null
+        const saved = anchor.current
+        if (current && current.hash === hash) target = latest.current.page
+        else if (saved.xPath) {
+          const [found] = await era.pagesOf(bookId, [saved.xPath])
+          target = found >= 0 ? found : pageOfRatio(saved.ratio, pages)
+          if (found >= 0) kept = saved.xPath
+          else setNotice('A posição salva foi recuperada pela proporção do livro.')
+        } else if (saved.legacy) {
+          target = pageOfRatio(await era.legacyRatio(bookId, saved.legacy).catch(() => 0), pages)
         }
-        setSelection({ text, cfi: contents.cfiFromRange(range), clear })
-      }, 65)
-    }
-    function hideSelectionDuringTouch(element: Element | null) {
-      if (choosingColor.current || element?.closest?.('.reader-selection')) return
-      window.clearTimeout(selectionTimer)
-      setSelection(null)
-    }
-    function selectionPointerDown(event: PointerEvent) {
-      if (!event.isPrimary || event.button !== 0) return
-      pressedPointer = event.pointerId
-      hideSelectionDuringTouch(event.target as Element | null)
-    }
-    function selectionPointerEnd(event: PointerEvent) {
-      if (pressedPointer !== event.pointerId) return
-      pressedPointer = null
-      showSelectionAfterRelease()
-    }
-    function watchSelectionPointers(doc: Document) {
-      doc.addEventListener('pointerdown', selectionPointerDown, true)
-      doc.addEventListener('pointerup', selectionPointerEnd, true)
-      doc.addEventListener('pointercancel', selectionPointerEnd, true)
-      return () => {
-        doc.removeEventListener('pointerdown', selectionPointerDown, true)
-        doc.removeEventListener('pointerup', selectionPointerEnd, true)
-        doc.removeEventListener('pointercancel', selectionPointerEnd, true)
+        const outline = current && current.hash === hash ? current.outline : await era.outline(bookId).then(found => withSections(bookId, found).catch(() => found)).catch(() => [])
+        if (!isCurrent()) return
+        current?.cache.clear()
+        const cache = new PageCache(bookId, layout, hash)
+        const shown = Math.min(pages - 1, Math.max(0, target))
+        await cache.get(shown)
+        if (!isCurrent()) return
+        pageText.current = null
+        selector.current?.clear()
+        setSearchRects([])
+        landing.current = kept ? { epoch: request, page: shown, xPath: kept } : null
+        setSession({ layout, hash, pages, cache, outline, epoch: request })
+        setPage(shown)
+      } catch (cause) {
+        if (isCurrent()) setError('Falha ao abrir o livro. ' + String(cause))
+      } finally {
+        if (isCurrent()) setLayoutPending(false)
       }
-    }
-    const stopSelectionPointers = watchSelectionPointers(document)
-    const stopNativeTouches = listenForReaderTouches(event => {
-      if (event.phase === 'down') {
-        nativeTouchHeld = true
-        hideSelectionDuringTouch(document.elementFromPoint(event.x / window.devicePixelRatio, event.y / window.devicePixelRatio))
-      } else {
-        nativeTouchHeld = false
-        pressedPointer = null
-        showSelectionAfterRelease()
+    }, current ? 80 : 50)
+    return () => window.clearTimeout(timer)
+  }, [bookId, prefs, prefsReady, size])
+
+  // Paint the page and remember where it starts.
+  useEffect(() => {
+    if (!session) return
+    let active = true
+    void session.cache.get(page).then(bitmap => {
+      if (!active || !canvas.current) return
+      paint(canvas.current, bitmap)
+      painted.current = { session, page }
+      setReady(true)
+    }, cause => { if (active) setError('Falha ao desenhar a página. ' + String(cause)) })
+    // A quick change of size or font can open the next layout before this
+    // reply; the XPointer would then come from another layout and pull the
+    // saved position back. Only a reply for the layout on screen is kept.
+    const sameLayout = () => engineLayout.current === session.epoch
+    const kept = landing.current?.epoch === session.epoch && landing.current.page === page ? landing.current.xPath : null
+    if (!kept) landing.current = null
+    if (sameLayout()) void era.pageXPath(bookId, page).then(xPath => {
+      if (!active || !sameLayout()) return
+      const position: Position = { xPath: kept ?? xPath, page, pagesCount: session.pages, ratio: ratioOf(page, session.pages), configHash: session.hash, version: 2 }
+      anchor.current = { xPath: position.xPath, ratio: position.ratio }
+      setPageXPath(xPath)
+      latest.current.onPosition(encodePosition(position))
+    }, () => undefined)
+    void era.links(bookId, page).then(found => { if (active) setLinks(found) }, () => { if (active) setLinks([]) })
+    selector.current?.clear()
+    return () => { active = false }
+  }, [bookId, session, page])
+
+  useEffect(() => {
+    if (!marks) return
+    let active = true
+    setRects([])
+    void marks.rects(page, columns).then(next => { if (active) setRects(next) }, () => undefined)
+    return () => { active = false }
+  }, [marks, page, columns])
+
+  // Pages of the saved markers, to light the pin when one is on screen.
+  useEffect(() => {
+    if (!session || !markers.length) { setItemPages(new Map()); return }
+    let active = true
+    const positions = markers.map(item => decodePosition(item.cfi)?.xPath ?? '')
+    void era.pagesOf(bookId, positions).then(pages => {
+      if (active) setItemPages(new Map(markers.map((item, i) => [item.id, pages[i]])))
+    }, () => undefined)
+    return () => { active = false }
+  }, [bookId, session, markers])
+
+  // Notes saved by the previous reader carry EPUB CFIs. Move each one to the
+  // engine's XPointers once: a quote is found again by its text near the
+  // page its old position points to.
+  const migrating = useRef(false)
+  useEffect(() => {
+    const legacy = items.filter(item => isLegacyCfi(item.cfi))
+    if (!session || !legacy.length || migrating.current) return
+    migrating.current = true
+    void (async () => {
+      for (const item of legacy) {
+        try {
+          const near = pageOfRatio(await era.legacyRatio(bookId, item.cfi), session.pages)
+          let xPath = await era.pageXPath(bookId, near)
+          let xPathEnd: string | undefined
+          if (item.excerpt) {
+            const quote = item.excerpt.replace(/\s+/g, ' ').trim()
+            const hits = await era.search(bookId, quote.slice(0, 60), Math.max(0, near - 4), Math.min(session.pages - 1, near + 4))
+            const hit = hits.sort((a, b) => Math.abs(a.page - near) - Math.abs(b.page - near))[0]
+            if (!hit) continue
+            // Find both ends among the characters of the pages the quote spans.
+            const head = locate(boxesOf(await era.pageText(bookId, hit.page)), quote.slice(0, 60))
+            if (!head) continue
+            xPath = await era.xpathAt(bookId, hit.page, head[0], false)
+            xPathEnd = undefined
+            for (let shown = hit.page; shown < Math.min(session.pages, hit.page + 3) && !xPathEnd; shown++) {
+              const tail = locate(boxesOf(await era.pageText(bookId, shown)), quote.slice(-40))
+              if (tail) xPathEnd = await era.xpathAt(bookId, shown, tail[1], true)
+            }
+            if (!xPathEnd) continue
+          }
+          const page = (await era.pagesOf(bookId, [xPath]))[0]
+          const position: Position = { xPath, xPathEnd, page, pagesCount: session.pages, ratio: ratioOf(page, session.pages), configHash: session.hash, version: 2 }
+          await addReadingItem(bookId, encodePosition(position), item.label, item.excerpt, item.color)
+          await removeReadingItem(bookId, item.id)
+        } catch { /* Keep the old note; it stays listed and can be removed. */ }
       }
+      setItems(await listReadingItems(bookId))
+    })().finally(() => { migrating.current = false })
+  }, [bookId, session, items])
+
+  // Selection, page gestures and links share the page surface.
+  useEffect(() => {
+    const surface = surfaceRef.current
+    const target = host.current
+    if (!surface || !target) return
+    // Bound first: while the page is zoomed it keeps the pointers to itself.
+    const zoom = bindPageZoom(surface, target, {
+      enabled: () => zoomAllowed.current(),
+      change: zoomed => { if (zoomed) selector.current?.clear() },
     })
-    target.addEventListener('scroll', restoreSelectedPage, true)
+    zoomer.current = zoom
+    const controller = bindPageSelection(surface, target, () => {
+      const { session: current, page: shown } = latest.current
+      if (!current) return Promise.resolve(null)
+      const key = current.hash + ':' + shown
+      if (pageText.current?.key !== key) pageText.current = { key, text: era.pageText(bookId, shown) }
+      return pageText.current.text.catch(() => null)
+    }, next => {
+      if (choosingColor.current) return
+      const shown = latest.current.page
+      setSelection(next && { ...next, page: shown, clear: () => controller.clear() })
+    })
+    selector.current = controller
     const tap = (fraction: number) => interactions.current?.tap(fraction)
     const swipe = (forward: boolean) => interactions.current?.swipe(forward)
     const drag = (offset: number | null) => interactions.current?.drag(offset)
-    const hasSelection = () => selectionDocument.current !== null
-    const disconnect = listenToPage(surface, surface, tap, swipe, drag, hasSelection)
-    const resume = latest.current.initialCfi
-    setSession(null)
-    setLocation(null)
-    async function load() {
-      const opened = await openBook(bytes)
-      if (disposed) { opened.destroy(); return }
-      book = opened
-      const view = attach(opened, target, latest.current.prefs)
-      appliedAppearance.current = latest.current.prefs
-      view.hooks.content.register((contents: Contents) => {
-        const touchSelection = /Android/i.test(navigator.userAgent) ? bindTouchSelection(contents.document, surface, target, range => {
-          if (!range && selectedContents !== contents) return
-          touchRange = range
-          selectionDocument.current = range ? contents.document : null
-          selectedContents = range ? contents : null
-          if (!range) setSelection(null)
-          showSelectionAfterRelease()
-        }) : undefined
-        if (touchSelection) touchReaders.set(contents, touchSelection)
-        contents.document.documentElement.style.touchAction = touchSelection ? 'none' : 'pan-y'
-        contents.document.addEventListener('pointerdown', rememberPagePosition, true)
-        watchSelectionPointers(contents.document)
-        listenToPage(contents.document, surface, tap, swipe, drag, hasSelection)
-        paintHighlights(contents.document, latest.current.highlights)
-        contents.document.addEventListener('selectionchange', () => {
-          if (disposed || choosingColor.current || touchSelection) return
-          const selected = contents.document.getSelection()
-          const text = selectedText(contents)
-          if (!selected?.rangeCount || selected.isCollapsed || !text) {
-            if (selectionDocument.current === contents.document) {
-              restoreSelectedPage()
-              selectionDocument.current = null
-              selectedContents = null
-              window.clearTimeout(selectionTimer)
-            }
-            if (!selectedContents) setSelection(null)
-            return
-          }
-          selectionDocument.current = contents.document
-          selectedContents = contents
-          restoreSelectedPage()
-          showSelectionAfterRelease()
-        })
-      })
-      view.on('removed', () => {
-        for (const [contents, controller] of touchReaders) {
-          if (contents.document.defaultView?.frameElement?.isConnected) continue
-          controller.destroy()
-          touchReaders.delete(contents)
-        }
-      })
-      let opening = true
-      view.on('relocated', (next: Location) => {
-        if (disposed || opening || reflowAnchor.current || turning.current || seeking.current || !next.start?.cfi) return
-        if (selectionDocument.current) { restoreSelectedPage(); return }
-        stabilizePageOffset(view)
-        rememberPagePosition()
-        setLocation(readPageLocation(view, next) ?? next)
-        latest.current.onPosition(next.start.cfi)
-      })
-      view.on('rendered', () => {
-        choosingColor.current = false
-        if (touchRange && selectedContents) touchReaders.get(selectedContents)?.clear()
-        selectionDocument.current = null
-        selectedContents = null
-        window.clearTimeout(selectionTimer)
-        setSelection(null)
-      })
-      await view.started
-      if (disposed) return
-      try { await showPage(view, resume ?? undefined) }
-      catch (cause) {
-        if (!resume || disposed) throw cause
-        const chapter = opened.spine.get(resume)?.href
-        try { await showPage(view, chapter) }
-        catch (fallbackError) {
-          if (!chapter || disposed) throw fallbackError
-          await showPage(view)
-        }
-        setNotice('A posição salva foi recuperada na página inicial da seção.')
-      }
-      const firstDocument = target.querySelector('iframe')?.contentDocument
-      if (firstDocument) {
-        await firstDocument.fonts.ready
-        await Promise.all(Array.from(firstDocument.images, image => image.decode().catch(() => undefined)))
-        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-      }
-      if (disposed) return
-      stabilizePageOffset(view)
-      const initial = readPageLocation(view)
-      if (!initial?.start?.cfi) throw new Error('Não foi possível localizar a página aberta.')
-      opening = false
-      setLocation(initial)
-      latest.current.onPosition(initial.start.cfi)
-      setTitle(opened.packaging.metadata.title)
-      setSession({ book: opened, view })
+    const disconnect = listenToPage(surface, surface, tap, swipe, drag, () => controller.active())
+    function follow(event: MouseEvent) {
+      const area = target!.getBoundingClientRect()
+      const x = (event.clientX - area.left) / area.width
+      const y = (event.clientY - area.top) / area.height
+      const link = linksRef.current.find(l => x >= l.left && x <= l.right && y >= l.top && y <= l.bottom)
+      if (!link || controller.active()) return
+      event.preventDefault()
+      interactions.current?.go(link.page)
     }
-    void load().catch(cause => { if (!disposed) setError('Falha ao abrir o EPUB. ' + String(cause)) })
+    surface.addEventListener('click', follow, true)
     return () => {
-      disposed = true
-      selectionDocument.current = null
-      seekRequest.current++
-      if (seeking.current) {
-        seeking.current = false
-        lock.current = false
-      }
-      target.removeEventListener('scroll', restoreSelectedPage, true)
+      surface.removeEventListener('click', follow, true)
       disconnect()
-      stopSelectionPointers()
-      stopNativeTouches()
-      window.clearTimeout(selectionTimer)
-      touchReaders.forEach(controller => controller.destroy())
-      book?.destroy()
+      controller.destroy()
+      selector.current = null
+      zoom.destroy()
+      zoomer.current = null
     }
-  }, [bytes, prefsReady])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookId])
+  const linksRef = useRef<Link[]>([])
+  linksRef.current = links
+  useEffect(() => { selector.current?.redraw() }, [size, session])
+  zoomAllowed.current = () => ready && !layoutPending && !controls && !panel && !selection && !lock.current
+  // Another page, layout or the menus bring the page back to its size.
+  useEffect(() => { zoomer.current?.reset() }, [page, session, size, controls, panel])
 
-  useEffect(() => {
-    const contents = session?.view.getContents() as unknown as Contents[] | undefined
-    contents?.forEach(item => paintHighlights(item.document, highlights))
-  }, [session, highlights])
+  async function show(target: number) {
+    if (!session) return
+    const next = Math.min(total - 1, Math.max(0, target))
+    await session.cache.get(next)
+    setPage(next)
+  }
 
-  const layoutSettings = JSON.stringify([prefs.family, prefs.size, prefs.leading, prefs.tracking,
-    prefs.spread, prefs.alignment, prefs.margins ? prefs.horizontalMargin : 0])
-  useLayoutEffect(() => {
-    appearanceAnchor.current = panel === 'appearance' ? position.current?.start.cfi ?? null : null
-  }, [panel])
-  const appliedLayout = useRef('')
-  const viewportSize = useRef('')
-  useLayoutEffect(() => {
-    const target = host.current
-    if (!session || !target) return
-    const { view } = session
-    const geometry = () => target.clientWidth + 'x' + target.clientHeight
-    let active = true
-    let timer = 0
-    let generation = 0
-    if (appliedAppearance.current === prefs && !reflowAnchor.current) {
-      appliedLayout.current = layoutSettings
-      viewportSize.current = geometry()
+  useEffect(() => () => { curl.current?.dispose(); curl.current = null }, [])
+  function curlTurn() {
+    if (!curl.current && curlCanvas.current) curl.current = new CurlTurn(curlCanvas.current)
+    return curl.current
+  }
+  /** The reading area as it looks on `target`, for the page turn. */
+  async function picture(target: number) {
+    const area = curlCanvas.current?.parentElement?.getBoundingClientRect()
+    const box = host.current?.getBoundingClientRect()
+    if (!session || !area || !box) throw new Error('Página indisponível')
+    const [bitmap, found] = await Promise.all([session.cache.get(target),
+      marks ? marks.rects(target, columns).catch(() => []) : Promise.resolve([])])
+    const scale = devicePixelRatio
+    const result = document.createElement('canvas')
+    result.width = Math.round(area.width * scale)
+    result.height = Math.round(area.height * scale)
+    const context = result.getContext('2d', { alpha: false })!
+    context.fillStyle = prefs.paper
+    context.fillRect(0, 0, result.width, result.height)
+    const x = (box.left - area.left) * scale, y = (box.top - area.top) * scale
+    const width = box.width * scale, height = box.height * scale
+    context.drawImage(bitmap, x, y, width, height)
+    context.globalCompositeOperation = 'multiply'
+    for (const rect of target === page ? [...found, ...searchRects] : found) {
+      context.fillStyle = rect.color + '8c'
+      context.fillRect(x + rect.left * width, y + rect.top * height, (rect.right - rect.left) * width, (rect.bottom - rect.top) * height)
     }
-    function schedule() {
-      if (!target || (!reflowAnchor.current && appliedLayout.current === layoutSettings && viewportSize.current === geometry())) return
-      const anchor = reflowAnchor.current ?? appearanceAnchor.current ?? position.current?.start.cfi
-      if (!anchor) return
-      reflowAnchor.current = anchor
-      const request = ++generation
-      const isCurrent = () => active && request === generation
-      setLayoutPending(true)
-      setReady(false)
-      window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        reflowQueue.current = reflowQueue.current.catch(() => undefined).then(async () => {
-          if (!isCurrent()) return
-          const previous = appliedAppearance.current
-          try {
-            applyAppearance(view, prefs)
-            if (previous?.spread !== prefs.spread) view.spread(prefs.spread, 1)
-            appliedAppearance.current = prefs
-            // Disable epub.js's automatic reopen from its last reported position.
-            // The visible position can be newer after an absolute page turn.
-            const renditionLocation: { location?: Location } = view
-            renditionLocation.location = undefined
-            view.clear()
-            resizeRendition(view, target)
-            await showPage(view, anchor)
-            const doc = target.querySelector('iframe')?.contentDocument
-            await doc?.fonts.ready
-            if (doc) await Promise.all(Array.from(doc.images, image => image.decode().catch(() => undefined)))
-            await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-            if (!isCurrent()) return
-            // Reapply the text anchor after the new line boxes have settled.
-            await showPage(view, anchor)
-            if (!isCurrent()) return
-            stabilizePageOffset(view)
-            const settled = readPageLocation(view)
-            if (!settled?.start?.cfi) throw new Error('A posição atual não pôde ser recuperada.')
-            view.location = settled
-            setLocation(settled)
-            appliedLayout.current = layoutSettings
-            viewportSize.current = geometry()
-          } catch (cause) {
-            if (isCurrent()) setError('Falha ao atualizar a página. ' + String(cause))
-          } finally {
-            if (isCurrent()) {
-              reflowAnchor.current = null
-              setLayoutPending(false)
-            }
-          }
-        })
-      }, 80)
+    return result
+  }
+  function turnPictures(forward: boolean): TurnPictures {
+    const earlier = forward ? page : page - 1
+    return { earlier: () => picture(earlier), later: () => picture(earlier + 1), spread: columns === 2, paper: prefs.paper }
+  }
+  /** Waits for the reading canvas to show `target`, then drops the turn. */
+  async function settleCurl(target: number) {
+    const end = performance.now() + 400
+    while (performance.now() < end && painted.current?.page !== target) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     }
-    if (!reflowAnchor.current && appliedLayout.current === layoutSettings && viewportSize.current === geometry()) {
-      if (appliedAppearance.current !== prefs) applyAppearance(view, prefs)
-      appliedAppearance.current = prefs
-    } else schedule()
-    const observer = new ResizeObserver(schedule)
-    observer.observe(target)
-    return () => { active = false; window.clearTimeout(timer); observer.disconnect() }
-  }, [session, prefs, layoutSettings])
+    curl.current?.hide()
+  }
 
   async function turn(forward: boolean) {
-    if (!ready || chapterPreparing || reflowAnchor.current || !session || lock.current || selectionDocument.current || (forward ? location?.atEnd : location?.atStart)) return
+    if (!ready || layoutPending || !session || lock.current || selection || (forward ? atEnd : atStart)) return
     lock.current = true
     setBusy(true)
+    // The page turn pictures the page at its own size.
+    zoomer.current?.reset()
     const track = previewing ? previewTrack.current : null
-    const revealTrack = !previewing ? previewTrack.current : null
+    const curling = !previewing ? curlTurn() : null
+    const next = page + (forward ? 1 : -1)
     let movement: Promise<void> | undefined
-
-    async function moveAcrossChapter(view: Rendition, from: number, target: number) {
-      await displayPage(view, { index: target, page: 1 }, { currentIndex: from, report: false })
-      const doc = host.current?.querySelector('iframe')?.contentDocument
-      await doc?.fonts.ready
-      if (doc) await Promise.all(Array.from(doc.images, image => image.decode().catch(() => undefined)))
-      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
-      if (forward) return
-      // The first layout pass can have fewer columns than the final layout.
-      // Find the final spread only after the new chapter's text and media settle.
-      const next = readPageLocation(view)
-      if (next?.start.index !== target || !next.start.displayed.total) return
-      const lastPage = 1 + Math.floor((next.start.displayed.total - 1) / spreadSize) * spreadSize
-      await displayPage(view, { index: target, page: lastPage }, { currentIndex: target, report: false })
-    }
-
-    const move = () => {
-      if (!movement) {
-        turning.current = true
-        const current = location?.start
-        const page = current && current.displayed.page + (forward ? spreadSize : -spreadSize)
-        // Relative scrolling accumulates pixel rounding and can skip the last
-        // page of the chapter when epub.js checks the remaining scroll width.
-        const adjacent = spine[sectionIndex + (forward ? 1 : -1)]
-        if (current && page && page >= 1 && page <= current.displayed.total && canSnapPage(session.view)) {
-          movement = displayPage(session.view, { index: current.index, page }, { currentIndex: current.index, report: false })
-        } else if (current && adjacent && canSnapPage(session.view)) {
-          movement = moveAcrossChapter(session.view, current.index, adjacent.index)
-        } else {
-          movement = Promise.resolve(forward ? session.view.next() : session.view.prev()).then(() => undefined)
-        }
-        void movement.catch(() => undefined)
-      }
-    }
+    const move = () => { movement ??= show(next) }
     try {
       if (track) {
         await slidePreviews(track, forward !== rtl, move)
         if (previewTrack.current !== track || track.parentElement?.inert) return
-      } else if (revealTrack) {
-        await finishReveal(revealTrack, forward, rtl, move)
-        if (previewTrack.current !== revealTrack) return
+      } else if (curling) {
+        await curling.finish(forward, turnPictures(forward), move)
       }
       move()
       await movement
-      stabilizePageOffset(session.view)
-      const settled = readPageLocation(session.view)
-      if (settled?.start?.cfi) {
-        session.view.location = settled
-        setLocation(settled)
-        latest.current.onPosition(settled.start.cfi)
-      }
+      if (curling) await settleCurl(next)
     } catch (cause) {
-      const animated = track ?? revealTrack
-      if (animated) resetPreviewMotion(animated)
+      if (track) resetPreviewMotion(track)
+      curling?.hide()
       setError(String(cause))
     }
-    finally { turning.current = false; lock.current = false; setBusy(false) }
+    finally { lock.current = false; setBusy(false) }
   }
-  async function goTo(target: string | number) {
-    if (!session || chapterPreparing || lock.current || selectionDocument.current) return
+  async function goTo(target: number) {
+    if (!session || lock.current || selection) return
     lock.current = true
-    turning.current = true
     setBusy(true)
     try {
-      const href = typeof target === 'number' ? session.book.spine.get(target)?.href : target
-      if (!href) throw new Error('Capítulo indisponível.')
-      await showPage(session.view, href)
-      stabilizePageOffset(session.view)
-      const next = readPageLocation(session.view)
-      if (next?.start?.cfi) {
-        setChapterPreparing(true)
-        session.view.location = next
-        setLocation(next)
-        latest.current.onPosition(next.start.cfi)
-      }
+      await show(target)
       setPanel(null)
     } catch (cause) { setPanel(null); setError(String(cause)) }
-    finally { turning.current = false; lock.current = false; setBusy(false) }
+    finally { lock.current = false; setBusy(false) }
+  }
+  async function openItem(item: ReadingItem) {
+    if (!session) return
+    try {
+      const saved = decodePosition(item.cfi)
+      const [found] = saved ? await era.pagesOf(bookId, [saved.xPath]) : [-1]
+      const target = found >= 0 ? found : saved ? pageOfRatio(saved.ratio, total)
+        : pageOfRatio(await era.legacyRatio(bookId, item.cfi), total)
+      await goTo(target)
+    } catch (cause) { setItemsError(String(cause)) }
+  }
+  async function showSearchHit(hit: SearchHit | null) {
+    if (!hit) { setSearchRects([]); return }
+    await show(hit.page)
+    const raw = await era.searchBoxes(bookId, hit.page, searchQuery.current).catch(() => [])
+    const boxes: MarkRect[] = []
+    for (let i = 0; i + 3 < raw.length; i += 4) boxes.push({ left: raw[i], top: raw[i + 1], right: raw[i + 2], bottom: raw[i + 3], color: searchColor })
+    setSearchRects(boxes)
   }
   async function seek(pageNumber: number, commit: boolean) {
-    if (!session || chapterPreparing || !location || !seekPosition || lock.current || reflowAnchor.current || selectionDocument.current) return
-    const draft = seekDraft ?? { origin: seekPosition, unit: seekUnit, chapterOnly, map: globalPage ? pagination.map : null }
+    if (!session || !seekPosition || lock.current || layoutPending || selection) return
+    const draft = seekDraft ?? { origin: seekPosition, page: pageNumber }
     if (!commit) {
       setSeekDraft({ ...draft, page: pageNumber })
       return
     }
-    const start = location.start
-    const target = draft.map ? pageTarget(draft.map, pageNumber) :
-      draft.unit === 'Seção' ? { index: spine[pageNumber - 1]?.index, page: 1 } : { index: start.index, page: pageNumber }
-    if (pageNumber === draft.origin.page || target?.index === undefined) {
+    if (pageNumber === draft.origin.page) {
       setSeekDraft(null)
       return
     }
-
     const request = ++seekRequest.current
-    const { view } = session
     lock.current = true
-    seeking.current = true
     setJumping(true)
     setSeekDraft({ ...draft, page: pageNumber })
     try {
-      const page = 1 + Math.floor((target.page - 1) / spreadSize) * spreadSize
-      await displayPage(view, { index: target.index, page }, { currentIndex: start.index, report: false })
-      if (seekRequest.current !== request) return
-      const next = readPageLocation(view)
-      if (!next?.start?.cfi) throw new Error('A página escolhida não pôde ser aberta.')
-      view.location = next
-      setLocation(next)
-      if (next.start.cfi !== start.cfi) latest.current.onPosition(next.start.cfi)
-      // Keep the menu painted while the destination's preview is getting ready.
+      await show(Math.floor((pageNumber - 1) / columns))
+      // Let the strip finish scrolling to the page, then keep the menu
+      // painted while the destination's preview gets ready.
+      const scrolled = performance.now() + 3000
+      while (seekRequest.current === request && performance.now() < scrolled && previewTrack.current?.dataset.scrolling) {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      }
       const end = performance.now() + 850
       do {
         await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
       } while (seekRequest.current === request && performance.now() < end &&
-        !previewTrack.current?.querySelector('.reader-preview-center iframe[data-preview-ready=true]'))
+        !previewTrack.current?.querySelector('.reader-preview-center canvas[data-preview-ready=true]'))
     } catch (cause) {
       if (seekRequest.current === request) setError(String(cause))
     } finally {
       if (seekRequest.current === request) {
-        seeking.current = false
         lock.current = false
         setJumping(false)
         setSeekDraft(null)
@@ -549,7 +527,7 @@ export default function Reader({ bytes, bookId, initialCfi, onPosition, onProgre
     }
   }
   async function changeItem(operation: (id: string) => Promise<void>) {
-    if (!bookId || savingItem) return false
+    if (savingItem) return false
     setSavingItem(true)
     setItemsError('')
     try {
@@ -560,31 +538,41 @@ export default function Reader({ bytes, bookId, initialCfi, onPosition, onProgre
     finally { setSavingItem(false) }
   }
   function itemLabel(includePage = false) {
-    const current = location?.start
-    const chapterTitle = current && session?.book.navigation.get(current.href)?.label.trim()
-    const suffix = includePage && globalPage ? ` · Página ${globalPage.page}` : ''
-    return Array.from(chapterTitle || `Capítulo ${(current?.index ?? 0) + 1}`).slice(0, 250 - suffix.length).join('') + suffix
+    // Labels name the book's own entries, as before; "Capítulo N" alone says little.
+    const chapter = session?.outline.filter(item => !item.generated && item.page <= page).at(-1)
+    const suffix = includePage ? ` · Página ${page * columns + 1}` : ''
+    return Array.from(chapter?.title.trim() || title || 'Livro').slice(0, 250 - suffix.length).join('') + suffix
   }
   async function saveQuote(color: string) {
-    if (!selection) return
-    if (await changeItem(id => addReadingItem(id, selection.cfi, itemLabel(), selection.text, color))) {
-      selection.clear()
-      setSelection(current => current?.cfi === selection.cfi ? null : current)
+    if (!selection || !session) return
+    const current = selection
+    const saved = await changeItem(async id => {
+      const [xPath, xPathEnd] = await Promise.all([
+        era.xpathAt(id, current.page, current.start, false), era.xpathAt(id, current.page, current.end, true),
+      ])
+      const position: Position = { xPath, xPathEnd, page: current.page, pagesCount: total, ratio: ratioOf(current.page, total), configHash: session.hash, version: 2 }
+      await addReadingItem(id, encodePosition(position), itemLabel(), current.text, color)
+    })
+    if (saved) {
+      current.clear()
+      setSelection(null)
       setNotice('Citação salva')
     }
   }
   async function toggleMarker() {
-    const cfi = location?.start.cfi
-    if (!cfi) return
-    const saved = await changeItem(id => currentMarker ? removeReadingItem(id, currentMarker.id)
-      : addReadingItem(id, cfi, itemLabel(true), ''))
-    if (saved) setNotice(currentMarker ? 'Marcador removido' : 'Página marcada')
+    if (!session || !pageXPath) return
+    const position: Position = { xPath: pageXPath, page, pagesCount: total, ratio: ratioOf(page, total), configHash: session.hash, version: 2 }
+    const marker = currentMarker
+    const saved = await changeItem(id => marker ? removeReadingItem(id, marker.id)
+      : addReadingItem(id, encodePosition(position), itemLabel(true), ''))
+    if (saved) setNotice(marker ? 'Marcador removido' : 'Página marcada')
   }
-  const metadata = session?.book.packaging.metadata
-  const rtl = !!(metadata && 'direction' in metadata && metadata.direction === 'rtl')
+  // The engine lays out right-to-left text itself; pages always advance to the right.
+  const rtl = false
   interactions.current = {
+    go(target) { void goTo(target) },
     tap(fraction) {
-      if (!ready || chapterPreparing || reflowAnchor.current || lock.current || selectionDocument.current) return
+      if (!ready || layoutPending || lock.current || selection) return
       if (panel) { setPanel(null); showControls(false); return }
       if (controls) { showControls(false); return }
       if (fraction <= 0.27 || fraction >= 0.73) void turn((fraction >= 0.73) !== rtl)
@@ -595,22 +583,26 @@ export default function Reader({ bytes, bookId, initialCfi, onPosition, onProgre
       void turn(forward)
     },
     drag(offset) {
-      const track = previewTrack.current
-      if (!ready || chapterPreparing || reflowAnchor.current || !track || lock.current || controls || panel) return
-      if (offset === null) cancelReveal(track)
-      else if (!selectionDocument.current) dragReveal(track, offset, rtl)
+      const curling = curlTurn()
+      if (!ready || layoutPending || !session || !curling || lock.current || controls || panel) return
+      if (offset === null) { void curling.cancel(); return }
+      const forward = (offset < 0) !== rtl
+      if (selection || (forward ? atEnd : atStart)) return
+      curling.follow(forward, offset, turnPictures(forward))
     },
   }
+  const previewReady = useCallback(() => setReady(true), [])
   useEffect(() => {
     function key(event: KeyboardEvent) {
-      if (!ready || chapterPreparing || reflowAnchor.current || appearanceSettingsOpen || (seeking.current && !(event.target as Element | null)?.closest?.('input[type=range]'))) return
+      if (!ready || layoutPending || appearanceSettingsOpen || (jumping && !(event.target as Element | null)?.closest?.('input[type=range]'))) return
       if (document.querySelector('.app-picker[open], .reader-index[open], .reader-appearance[open]')) return
       if (event.key.startsWith('Arrow') && (event.target as Element | null)?.closest?.('input,textarea,[contenteditable]')) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault()
         setPanel('search')
       } else if (event.key === 'Escape') {
-        if (selection) { selection.clear(); setSelection(null) }
+        if (zoomer.current?.zoomed()) zoomer.current.reset(true)
+        else if (selection) { selection.clear(); setSelection(null) }
         else if (panel) setPanel(null)
         else showControls(current => !current)
       }
@@ -620,9 +612,8 @@ export default function Reader({ bytes, bookId, initialCfi, onPosition, onProgre
       }
     }
     window.addEventListener('keydown', key)
-    session?.view.on('keydown', key)
-    return () => { window.removeEventListener('keydown', key); session?.view.off('keydown', key) }
-  }, [session, panel, selection, location, rtl, previewing, appearanceSettingsOpen, ready, chapterPreparing])
+    return () => window.removeEventListener('keydown', key)
+  })
 
   return <main className="reader-shell">
     <header className="reader-toolbar" hidden={!controls || panel === 'appearance'}>
@@ -643,46 +634,41 @@ export default function Reader({ bytes, bookId, initialCfi, onPosition, onProgre
         <header className="sheet-header"><h2 id="reader-appearance-title">Aparência</h2>
           <button type="button" className="picker-close" aria-label="Fechar aparência" onClick={() => setPanel(null)}>×</button>
         </header>
-        <Appearance value={prefs} onCreatePreset={onCreatePreset && (() => { setPanel(null); onCreatePreset() })} onChange={next => {
+        <Appearance value={prefs} onCreatePreset={onCreatePreset && (() => { setPanel(null); onCreatePreset() })} onChange={(next: Preferences) => {
           setPrefs(next)
           void savePreferences(next).catch(cause => setError('Falha ao salvar a aparência. ' + String(cause)))
         }}/>
       </div>
     </dialog>}
-    {panel === 'search' && session && <Search {...session} onClose={() => setPanel(null)} onSelect={() => {
+    {panel === 'search' && session && <Search bookId={bookId} pages={total} onShow={(hit, query) => { searchQuery.current = query; return showSearchHit(hit) }} onClose={() => setPanel(null)} onSelect={() => {
       setPanel(null)
       showControls(false)
     }}/>}
     {session && <ReaderIndex open={panel === 'index'}
-      chapters={panel !== 'index' ? [] : chaptersFrom(session.book, spine)}
+      chapters={panel !== 'index' ? [] : chapters}
       items={items}
-      close={() => setPanel(null)} go={target => void goTo(target)}
-      openItem={item => {
-        try {
-          const point = new EpubCFI(item.cfi)
-          if (point.range) point.collapse(true)
-          void goTo(point.toString())
-        } catch (cause) { setItemsError(String(cause)) }
-      }}
+      close={() => setPanel(null)} go={target => void goTo(Number(target))}
+      openItem={item => void openItem(item)}
       remove={item => void changeItem(id => removeReadingItem(id, item.id))} saving={savingItem} error={itemsError}/>}
     {error && <div className="reader-error" role="alert">{error}</div>}
-    {chapterPreparing && <div className="reader-opening" role="status">Preparando a virada…</div>}
-    {layoutPending && panel !== 'appearance' && <div className="reader-opening" role="status">Ajustando as páginas…</div>}
-    {!ready && !layoutPending && panel !== 'appearance' && <div className="reader-opening">
-      <p role="status">{error || (session ? 'Preparando as páginas…' : 'Abrindo o livro…')}</p>
-      <button onClick={onClose}>Voltar à biblioteca</button>
-    </div>}
-    <div className="reader-reading-area" inert={!ready || layoutPending || chapterPreparing} data-jumping={jumping || undefined}>
-      <div ref={page} className="reader-page" style={paperStyle} inert={previewing}>
-        <div className="reader-host" ref={host}/>
+    {layoutPending && ready && panel !== 'appearance' && <div className="reader-opening" role="status">Ajustando as páginas…</div>}
+    {!portalGone && panel !== 'appearance' && <BookPortal paper={prefsReady ? prefs.paper : undefined} leaving={ready} intro={false} title={title} resumed={!!initialCfi}
+      status={layoutPending ? 'Preparando as páginas…' : 'Abrindo o livro…'} error={error} onBack={onClose}/>}
+    <div className="reader-reading-area" inert={!ready || layoutPending} data-jumping={jumping || undefined}>
+      <div ref={surfaceRef} className="reader-page" style={paperStyle} inert={previewing}>
+        <div className="reader-host" ref={host}>
+          <canvas ref={canvas} className="reader-page-canvas" aria-label={seekPosition ? `Página ${seekPosition.page} de ${seekPosition.total}` : undefined} role="img"/>
+          <MarkLayer rects={[...rects, ...searchRects]}/>
+        </div>
       </div>
-      {!layoutPending && session && location && host.current && <PagePreviews bytes={bytes} host={host.current} trackRef={previewTrack} prefs={prefs} visible={previewing}
-        highlights={highlights}
-        spine={spine} sections={pagination.map?.sections} opening={!ready || chapterPreparing} onReady={previewReady}
-        current={{ index: location.start.index, page: location.start.displayed.page, total: location.start.displayed.total }} spread={spreadSize} busy={busy || panel !== null}
-        rtl={rtl} paperStyle={paperStyle} dismiss={() => { if (!lock.current && !scrubbing) showControls(false) }}
-        turn={forward => void turn(forward)} swipe={right => interactions.current?.swipe(right === rtl)}/>}
-      {(!controls || panel === 'appearance') && seekPosition && (globalPage || sectionNavigation) && <span className="reader-fullscreen-count" style={{ color: prefs.ink, backgroundColor: prefs.paper }}>
+      {!layoutPending && session && size && <PagePreviews cache={session.cache} marks={marks} found={searchRects.length ? { page, rects: searchRects } : null} trackRef={previewTrack}
+        current={page} total={total} columns={columns} width={size.width} height={size.height}
+        opening={!ready} onReady={previewReady} busy={busy || panel !== null} visible={previewing}
+        rtl={rtl} paperStyle={paperStyle} look={fakeLook} dismiss={() => { if (!lock.current && !scrubbing) showControls(false) }}
+        turn={forward => void turn(forward)} swipe={right => interactions.current?.swipe(right === rtl)}
+        seeking={seekDraft ? Math.min(total - 1, Math.floor((seekDraft.page - 1) / columns)) : null}/>}
+      <canvas ref={curlCanvas} className="reader-curl" hidden aria-hidden="true"/>
+      {(!controls || panel === 'appearance') && seekPosition && <span className="reader-fullscreen-count" style={{ color: prefs.ink, backgroundColor: prefs.paper }}>
         {seekPosition.page} / {seekPosition.total}
       </span>}
     </div>
@@ -690,29 +676,28 @@ export default function Reader({ bytes, bookId, initialCfi, onPosition, onProgre
     {selection && <SelectionMenu text={selection.text} disabled={!itemsReady || savingItem} error={itemsError}
       copy={() => { void navigator.clipboard.writeText(selection.text).then(() => setNotice('Texto copiado')).catch(cause => setError(String(cause))) }}
       search={() => { void searchWeb(selection.text).catch(cause => setError(String(cause))) }}
-      mark={bookId ? color => void saveQuote(color) : undefined}
+      mark={color => void saveQuote(color)}
       colorOpen={() => { choosingColor.current = true }}
       colorClose={() => { choosingColor.current = false }}/>}
     <footer className="reader-footer" hidden={!controls || panel === 'appearance'}>
-      <button aria-label="Página anterior" disabled={!session || busy || seekPreview !== null || location?.atStart} onClick={() => void turn(false)}><ReaderIcon name={rtl ? 'right' : 'left'}/></button>
+      <button aria-label="Página anterior" disabled={!session || busy || seekPreview !== null || atStart} onClick={() => void turn(false)}><ReaderIcon name={rtl ? 'right' : 'left'}/></button>
       <div className="reader-page-current">
         <button className="reader-chapters" aria-label="Conteúdo do livro" aria-expanded={panel === 'index'}
           disabled={!session || scrubbing} onClick={() => setPanel('index')}><ReaderIcon name="index"/></button>
         <div className="reader-page-number">{sliderPosition
-          ? <span>{sliderUnit} {seekPreview ?? sliderPosition.page} / {sliderPosition.total}{sliderChapterOnly && ' do capítulo'}</span>
+          ? <span>Página {seekPreview ?? sliderPosition.page} / {sliderPosition.total}</span>
           : <span>{error ? 'Leitura indisponível' : 'Abrindo o livro…'}</span>}
-          {location && !globalPage && !pagination.failed && !pagination.map && <small>Calculando páginas do livro…</small>}
         </div>
-        {bookId && <button className="reader-pin" aria-label="Marcar página" aria-pressed={!!currentMarker}
-          disabled={!itemsReady || !location?.start.cfi || busy || seekPreview !== null || savingItem} onClick={() => void toggleMarker()}>
+        <button className="reader-pin" aria-label="Marcar página" aria-pressed={!!currentMarker}
+          disabled={!itemsReady || !pageXPath || busy || seekPreview !== null || savingItem} onClick={() => void toggleMarker()}>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
             <path className="reader-pin-head" d="m15 3 6 6-3 .5-3 3v4l-2 2-8-8 2-2h4l3-3L15 3Z"/><path d="m9 15-5 5"/>
           </svg>
-        </button>}
+        </button>
       </div>
-      <button aria-label="Próxima página" disabled={!session || busy || seekPreview !== null || location?.atEnd} onClick={() => void turn(true)}><ReaderIcon name={rtl ? 'left' : 'right'}/></button>
-      {sliderPosition && <PageSlider page={seekPreview ?? sliderPosition.page} total={sliderPosition.total} unit={sliderUnit}
-        chapterOnly={sliderChapterOnly} disabled={busy || jumping} onSeek={seek} onCancel={() => setSeekDraft(null)}/>}
+      <button aria-label="Próxima página" disabled={!session || busy || seekPreview !== null || atEnd} onClick={() => void turn(true)}><ReaderIcon name={rtl ? 'left' : 'right'}/></button>
+      {sliderPosition && <PageSlider page={seekPreview ?? sliderPosition.page} total={sliderPosition.total} unit="Página"
+        chapterOnly={false} disabled={busy || jumping} onSeek={seek} onCancel={() => setSeekDraft(null)}/>}
     </footer>
   </main>
 }

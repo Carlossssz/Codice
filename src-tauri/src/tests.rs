@@ -168,6 +168,10 @@ fn latest_activity_orders_imports_and_reopened_books() {
         .import(third.clone(), metadata("Terceiro"), None)
         .unwrap();
     assert_eq!(listed_first(&library), third);
+    library
+        .import(first.clone(), metadata("Primeiro"), None)
+        .unwrap();
+    assert_eq!(listed_first(&library), first);
     library.record_open(&second).unwrap();
     drop(library);
     assert_eq!(listed_first(&Library::open(root.path()).unwrap()), second);
@@ -189,4 +193,164 @@ fn rejects_unknown_images_ids_and_positions() {
         .edit(&id, "Título", "", Some("data:text/html,abc"))
         .is_err());
     assert!(library.set_preferences("[]").is_err());
+}
+
+#[test]
+fn drive_previews_belong_to_their_account_and_deletions_wait_for_the_trash() {
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::open(root.path()).unwrap();
+    let id = library.stage(&epub(&[])).unwrap();
+    library.import(id.clone(), metadata("Na nuvem"), None).unwrap();
+    {
+        let db = library.db().unwrap();
+        db.execute("INSERT INTO cloud(singleton,account) VALUES(1,'a@gmail.com')", []).unwrap();
+        db.execute("UPDATE books SET drive_account='a@gmail.com', drive_id='E1', drive_meta_id='M1' WHERE id=?1", [&id]).unwrap();
+    }
+    let listed = serde_json::to_value(library.list().unwrap()).unwrap();
+    assert_eq!(listed[0]["downloaded"], true);
+    assert_eq!(listed[0]["onDrive"], true);
+
+    // Without its EPUB the book is a preview, listed only for its own account.
+    std::fs::remove_file(library.book_path(&id)).unwrap();
+    assert_eq!(serde_json::to_value(library.list().unwrap()).unwrap()[0]["downloaded"], false);
+    library.db().unwrap().execute("UPDATE cloud SET account='b@gmail.com'", []).unwrap();
+    assert!(library.list().unwrap().is_empty());
+    library.db().unwrap().execute("UPDATE cloud SET account='a@gmail.com'", []).unwrap();
+
+    // Editing marks the details for upload; deleting queues both Drive files.
+    library.edit(&id, "Novo título", "Autor", None).unwrap();
+    let dirty: i64 = library.db().unwrap().query_row("SELECT drive_meta_dirty FROM books", [], |r| r.get(0)).unwrap();
+    assert_eq!(dirty, 1);
+    library.delete(&id, true).unwrap();
+    let queued: Vec<String> = {
+        let db = library.db().unwrap();
+        let mut query = db.prepare("SELECT drive_id FROM drive_trash WHERE account='a@gmail.com' ORDER BY drive_id").unwrap();
+        let rows = query.query_map([], |r| r.get(0)).unwrap();
+        rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+    };
+    assert_eq!(queued, ["E1", "M1"]);
+    assert!(library.list().unwrap().is_empty());
+}
+
+#[test]
+fn drive_details_follow_the_newest_change() {
+    use crate::drive::{apply_book_data_for_test, details_step, DetailsStep};
+    // Unchanged on Drive: nothing to do. Changed elsewhere: bring it here.
+    assert_eq!(details_step(false, Some("M1"), Some("3"), Some("3")), DetailsStep::Keep);
+    assert_eq!(details_step(false, Some("M1"), Some("3"), Some("5")), DetailsStep::Fetch);
+    assert_eq!(details_step(false, Some("M1"), None, Some("5")), DetailsStep::Fetch);
+    // An edit not sent yet wins, and a missing details file is sent again.
+    assert_eq!(details_step(true, Some("M1"), Some("3"), Some("5")), DetailsStep::Send);
+    assert_eq!(details_step(false, None, None, None), DetailsStep::Send);
+
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::open(root.path()).unwrap();
+    let id = library.stage(&epub(&[])).unwrap();
+    library.import(id.clone(), metadata("Antigo"), None).unwrap();
+
+    // Details from another device replace these, with an unsafe cover dropped.
+    assert!(apply_book_data_for_test(&library, &id, "Do outro aparelho").unwrap());
+    let (title, author, cover): (String, String, Option<String>) = library
+        .db()
+        .unwrap()
+        .query_row("SELECT title,author,cover FROM books", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap();
+    assert_eq!((title.as_str(), author.as_str(), cover), ("Do outro aparelho", "Outro aparelho", None));
+
+    // An edit made here meanwhile is kept, to be sent on the next round.
+    library.edit(&id, "Editado aqui", "Eu", None).unwrap();
+    assert!(!apply_book_data_for_test(&library, &id, "Do outro aparelho de novo").unwrap());
+    let title: String = library.db().unwrap().query_row("SELECT title FROM books", [], |r| r.get(0)).unwrap();
+    assert_eq!(title, "Editado aqui");
+}
+
+#[test]
+fn reading_state_quotes_and_colors_join_across_devices() {
+    use crate::drive_data::*;
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::open(root.path()).unwrap();
+    let id = library.stage(&epub(&[])).unwrap();
+    library.import(id.clone(), metadata("Livro"), None).unwrap();
+
+    // Which way each file goes.
+    assert_eq!(step(true, true, None, None), Step::Send);
+    assert_eq!(step(false, false, None, None), Step::Keep);
+    assert_eq!(step(true, false, Some(Some("4")), Some("4")), Step::Keep);
+    assert_eq!(step(true, true, Some(Some("4")), Some("4")), Step::Send);
+    assert_eq!(step(true, true, Some(Some("5")), Some("4")), Step::Fetch);
+
+    // State: reading here marks it for Drive; an older one from elsewhere loses.
+    library.set_state(&id, Some("Em leitura"), Some(40)).unwrap();
+    library.save_position(&id, r#"{"xPath":"/body/p[3]","page":10}"#).unwrap();
+    let (mine, dirty) = local_state(&library, &id).unwrap().unwrap();
+    assert!(dirty);
+    assert_eq!((mine.status.as_deref(), mine.progress, mine.position.as_deref()), (Some("Em leitura"), Some(40), Some(r#"{"xPath":"/body/p[3]","page":10}"#)));
+    let older = StateData { version: 1, id: id.clone(), updated_at: mine.updated_at - 1, status: Some("Lidos".into()), progress: Some(100), position: None };
+    assert!(!apply_state(&library, &older).unwrap());
+    // A newer one wins, position included, and nothing is left to send.
+    let newer = StateData { updated_at: mine.updated_at + 1, position: Some(r#"{"xPath":"/body/p[9]","page":80}"#.into()), ..older };
+    assert!(apply_state(&library, &newer).unwrap());
+    let (now, dirty) = local_state(&library, &id).unwrap().unwrap();
+    assert!(!dirty);
+    assert_eq!((now.status.as_deref(), now.progress, now.position.as_deref()), (Some("Lidos"), Some(100), Some(r#"{"xPath":"/body/p[9]","page":80}"#)));
+    assert!(library.states().unwrap().contains(&crate::library::BookState { id: id.clone(), status: Some("Lidos".into()), progress: Some(100) }));
+    assert!(apply_state(&library, &StateData { status: Some("Talvez".into()), updated_at: now.updated_at + 1, ..now.clone() }).is_err());
+
+    // Quotes: a quote made elsewhere arrives, one deleted elsewhere goes,
+    // and one deleted here is not brought back.
+    let db = || library.db().unwrap();
+    db().execute("INSERT INTO reading_items(book_id,cfi,label,excerpt,color,updated_at) VALUES(?1,?2,?3,?4,?5,100),(?1,?6,?3,?7,?5,100)",
+        rusqlite::params![id, r#"{"xPath":"/a"}"#, "Cap. 1", "fica", "#f4cc55", r#"{"xPath":"/b"}"#, "sai"]).unwrap();
+    db().execute("INSERT INTO reading_item_deletions(book_id,cfi,excerpt,deleted_at) VALUES(?1,?2,?3,500)", rusqlite::params![id, r#"{"xPath":"/c"}"#, "apagada aqui"]).unwrap();
+    let theirs = ItemsData {
+        version: 1,
+        id: id.clone(),
+        items: vec![
+            Item { cfi: r#"{"xPath":"/d"}"#.into(), excerpt: "nova".into(), label: "Cap. 2".into(), color: Some("#88c0d0".into()), updated_at: 300 },
+            Item { cfi: r#"{"xPath":"/c"}"#.into(), excerpt: "apagada aqui".into(), label: "Cap. 3".into(), color: Some("#88c0d0".into()), updated_at: 200 },
+            Item { cfi: r#"{"xPath":"/e"}"#.into(), excerpt: "".into(), label: "Marcador".into(), color: None, updated_at: 300 },
+            Item { cfi: "lixo".into(), excerpt: "inválida".into(), label: "X".into(), color: None, updated_at: 300 },
+        ],
+        deleted: vec![Deletion { cfi: r#"{"xPath":"/b"}"#.into(), excerpt: "sai".into(), deleted_at: 400 }],
+    };
+    assert!(apply_items(&library, &theirs).unwrap());
+    let (joined, _) = local_items(&library, &id).unwrap();
+    let excerpts: Vec<&str> = joined.items.iter().map(|item| item.excerpt.as_str()).collect();
+    assert_eq!(excerpts, ["fica", "nova", ""]);
+    assert_eq!(joined.deleted.len(), 2);
+    // Once sent, nothing is pending; a new quote here makes it pending again.
+    items_sent(&library, &joined).unwrap();
+    assert!(!local_items(&library, &id).unwrap().1);
+    db().execute("UPDATE books SET items_dirty=1", []).unwrap();
+    assert!(local_items(&library, &id).unwrap().1);
+
+    // Colors: only a change of colors marks them, and the newest wins.
+    assert!(local_colors(&library).unwrap().is_none());
+    library.set_preferences(r##"{"size":20,"ink":"#111111","paper":"#eeeeee"}"##).unwrap();
+    let (colors, dirty) = local_colors(&library).unwrap().unwrap();
+    assert!(dirty);
+    colors_sent(&library, &colors).unwrap();
+    library.set_preferences(r##"{"size":24,"ink":"#111111","paper":"#eeeeee"}"##).unwrap();
+    assert!(!local_colors(&library).unwrap().unwrap().1);
+    let incoming = ColorsData { version: 1, updated_at: colors.updated_at + 1, ink: "#222222".into(), paper: "#000000".into(),
+        presets: serde_json::json!([{ "name": "Noite", "ink": "#222222", "paper": "#000000" }]) };
+    assert!(apply_colors(&library, &incoming).unwrap());
+    let json: serde_json::Value = serde_json::from_str(&library.get_preferences().unwrap().unwrap()).unwrap();
+    assert_eq!((json["size"].as_i64(), json["ink"].as_str(), json["colorPresets"][0]["name"].as_str()), (Some(24), Some("#222222"), Some("Noite")));
+    assert!(!apply_colors(&library, &ColorsData { updated_at: colors.updated_at, ..incoming.clone() }).unwrap());
+    assert!(apply_colors(&library, &ColorsData { ink: "red".into(), updated_at: incoming.updated_at + 1, ..incoming }).is_err());
+
+    // Deleting the book queues its hidden files for deletion on Drive.
+    db().execute("INSERT INTO cloud(singleton,account) VALUES(1,?1)", ["a@gmail.com"]).unwrap();
+    db().execute("INSERT INTO drive_files(name,account,file_id,version) VALUES(?1||'.state','a@gmail.com','H1','1'),('colors','a@gmail.com','H2','1')", [&id]).unwrap();
+    library.delete(&id, true).unwrap();
+    let queued: Vec<(String, i64)> = {
+        let db = db();
+        let mut query = db.prepare("SELECT drive_id, hidden FROM drive_trash").unwrap();
+        let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+    };
+    assert_eq!(queued, [("H1".to_string(), 1)]);
+    let left: i64 = db().query_row("SELECT COUNT(*) FROM drive_files", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 1);
 }

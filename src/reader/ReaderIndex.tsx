@@ -1,62 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Book, NavItem } from 'epubjs'
+import type { Chapter as OutlineItem } from './era'
 import type { ReadingItem } from './readingItems'
 
 const tabs = ['Capítulos', 'Marcadores', 'Citações'] as const
 type IndexTab = typeof tabs[number]
 export type Chapter = { title: string; target: string | number; children: Chapter[] }
 
-const partTitle = /^(?:livro|parte|volume|tomo|book|part)\b/i
-
-export function chaptersFrom(book: Book, spine: readonly { index: number }[]): Chapter[] {
-  const toc = book.navigation.toc
-  if (!toc.length) {
-    return spine.map((entry, i) => ({ title: `Capítulo ${i + 1}`, target: entry.index, children: [] }))
+/** Builds the chapter tree from the engine's outline, whose items carry a
+ * depth level and the page each one starts on. */
+export function chaptersFrom(outline: OutlineItem[]): Chapter[] {
+  const root: Chapter[] = []
+  const stack: { level: number; children: Chapter[] }[] = [{ level: -1, children: root }]
+  for (const item of outline) {
+    const chapter: Chapter = { title: item.title.trim(), target: item.page, children: [] }
+    while (stack.length > 1 && stack[stack.length - 1].level >= item.level) stack.pop()
+    stack[stack.length - 1].children.push(chapter)
+    stack.push({ level: item.level, children: chapter.children })
   }
-
-  const archiveRoot = 'https://epub.invalid/'
-  const navigationPath = book.packaging.navPath || book.packaging.ncxPath || ''
-  function targetOf(href: string) {
-    if (!href) return ''
-    try {
-      const base = new URL(navigationPath, archiveRoot)
-      const target = new URL(href, base)
-      if (target.origin !== base.origin) return ''
-      const resolved = target.pathname.slice(1) + target.hash
-      if (book.spine.get(resolved)) return resolved
-    } catch { /* Keep compatible with EPUBs whose TOC already uses package-relative links. */ }
-    return href
-  }
-  const indexOf = (item: NavItem) => {
-    const target = targetOf(item.href)
-    return target ? book.spine.get(target)?.index : undefined
-  }
-  const boundaries = new Set<number>()
-  function collect(items: NavItem[]) {
-    for (const item of items) {
-      const index = indexOf(item)
-      if (index !== undefined) boundaries.add(index)
-      collect(item.subitems ?? [])
-    }
-  }
-  collect(toc)
-  const ordered = [...boundaries].sort((a, b) => a - b)
-
-  function build(items: NavItem[]): Chapter[] {
-    return items.map(item => {
-      const title = item.label.trim()
-      const children = build(item.subitems ?? [])
-      const index = indexOf(item)
-      // Some EPUBs list part titles but omit their internal sections from the TOC.
-      if (!children.length && index !== undefined && partTitle.test(title)) {
-        const limit = ordered.find(boundary => boundary > index) ?? Infinity
-        const internal = spine.filter(entry => entry.index > index && entry.index < limit)
-        children.push(...internal.map((entry, i) => ({ title: `Capítulo ${i + 1}`, target: entry.index, children: [] })))
-      }
-      return { title, target: targetOf(item.href), children }
-    })
-  }
-  return build(toc)
+  return root
 }
 
 function branchIds(chapters: Chapter[], prefix = 'chapter'): string[] {

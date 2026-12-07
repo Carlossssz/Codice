@@ -1,12 +1,15 @@
 mod archive;
 mod collections;
+mod drive;
+mod drive_data;
+mod era;
 mod library;
 mod page_maps;
 mod reading_items;
 #[cfg(test)]
 mod tests;
 
-use library::{Book, Library, Metadata, Result};
+use library::{Book, BookState, Library, Metadata, Result};
 use std::{fs, io::Read};
 use tauri::{
     ipc::{InvokeBody, Request, Response},
@@ -118,7 +121,7 @@ fn import_book(
 }
 #[tauri::command]
 fn delete_book(state: State<Library>, id: String) -> Result<()> {
-    state.delete(&id)
+    state.delete(&id, true)
 }
 #[tauri::command]
 fn list_books(state: State<Library>) -> Result<Vec<Book>> {
@@ -150,6 +153,19 @@ fn edit_book(
 fn save_position(state: State<Library>, id: String, cfi: String) -> Result<()> {
     state.save_position(&id, &cfi)
 }
+/// Status or percentage changed on this device (kept by the page), to be sent to Drive.
+#[tauri::command]
+fn set_book_state(state: State<Library>, id: String, status: Option<String>, progress: Option<i64>) -> Result<()> {
+    state.set_state(&id, status.as_deref(), progress)
+}
+#[tauri::command]
+fn seed_book_states(state: State<Library>, states: Vec<BookState>) -> Result<()> {
+    state.seed_states(&states)
+}
+#[tauri::command]
+fn list_book_states(state: State<Library>) -> Result<Vec<BookState>> {
+    state.states()
+}
 #[tauri::command]
 fn get_preferences(state: State<Library>) -> Result<Option<String>> {
     state.get_preferences()
@@ -179,6 +195,8 @@ pub fn run() {
             let library =
                 Library::open(&app.path().app_local_data_dir()?).map_err(std::io::Error::other)?;
             app.manage(library);
+            app.manage(drive::Drive::new());
+            app.manage(era::Era::new(app.handle()).map_err(std::io::Error::other)?);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -192,6 +210,9 @@ pub fn run() {
             read_book,
             edit_book,
             save_position,
+            set_book_state,
+            seed_book_states,
+            list_book_states,
             get_preferences,
             set_preferences,
             web_search,
@@ -204,7 +225,30 @@ pub fn run() {
             reading_items::add_reading_item,
             reading_items::remove_reading_item,
             page_maps::get_page_map,
-            page_maps::save_page_map
+            page_maps::save_page_map,
+            era::era_open,
+            era::font_list,
+            era::font_import,
+            era::font_delete,
+            era::era_close,
+            era::era_render,
+            era::era_outline,
+            era::era_page_xpath,
+            era::era_pages_of,
+            era::era_page_text,
+            era::era_xpath_at,
+            era::era_range_boxes,
+            era::era_links,
+            era::era_search,
+            era::era_search_boxes,
+            era::era_legacy_ratio,
+            drive::cloud_account,
+            drive::cloud_set_account,
+            drive::drive_sync,
+            drive::drive_pending,
+            drive::drive_download,
+            drive::drive_trash_pending,
+            drive::remove_download
         ])
         .run(tauri::generate_context!())
         .expect("Falha ao iniciar o leitor");

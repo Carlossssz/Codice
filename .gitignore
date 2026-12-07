@@ -5,3 +5,7 @@ playwright-report/
 src-tauri/target/
 .cache/
 /*.apk
+engine/openreadera/
+engine/build-*/
+engine/zig/
+docs/evidencias/

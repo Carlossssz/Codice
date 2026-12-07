@@ -59,18 +59,18 @@ export function AppearancePresets() {
     return save(current => {
       if (current.colorPresets.some(item => item.name !== originalName &&
         item.name.toLocaleLowerCase('pt') === preset.name.toLocaleLowerCase('pt'))) {
-        throw new Error('Já existe uma aparência com esse nome.')
+        throw new Error('Já existe uma predefinição com esse nome.')
       }
       const colorPresets = originalName === undefined ? [...current.colorPresets, preset] :
         current.colorPresets.map(item => item.name === originalName ? preset : item)
       return { ...current, colorPresets }
-    }, originalName === undefined ? 'Aparência salva.' : 'Aparência atualizada.')
+    }, originalName === undefined ? 'Predefinição salva.' : 'Cores atuaisizada.')
   }
 
-  if (!prefs) return <p role={error ? 'alert' : 'status'}>{error || 'Carregando aparências…'}</p>
+  if (!prefs) return <p role={error ? 'alert' : 'status'}>{error || 'Carregando cores…'}</p>
   return <section className="appearance-presets" aria-label="Predefinições de cores">
     <section className="preset-editor" aria-labelledby="current-appearance-title">
-      <h2 id="current-appearance-title">Aparência atual</h2>
+      <h2 id="current-appearance-title">Cores atuais</h2>
       <AppearanceFields value={prefs} onChange={apply} disabled={busy}/>
       <footer>
         <button className="primary" type="button" disabled={busy} onClick={() => {
@@ -78,14 +78,14 @@ export function AppearancePresets() {
         }}>Salvar como predefinição</button>
       </footer>
     </section>
-    {!!prefs.colorPresets.length && <h2 className="preset-list-title">Aparências salvas</h2>}
+    {!!prefs.colorPresets.length && <h2 className="preset-list-title">Predefinições salvas</h2>}
     {!!prefs.colorPresets.length && <ul className="preset-list">
       {prefs.colorPresets.map(preset => <li key={preset.name}>
         <span className="preset-sample" style={{ color: preset.ink, backgroundColor: preset.paper }} aria-hidden="true">Aa</span>
         <strong>{preset.name}</strong>
         <div className="preset-actions">
           <button type="button" disabled={busy || (preset.ink === prefs.ink && preset.paper === prefs.paper)}
-            aria-label={'Aplicar ' + preset.name} onClick={() => apply(preset, 'Aparência aplicada.')}>Aplicar</button>
+            aria-label={'Aplicar ' + preset.name} onClick={() => apply(preset, 'Predefinição aplicada.')}>Aplicar</button>
           <button className="preset-icon-action" type="button" disabled={busy} aria-label={'Editar ' + preset.name} onClick={() => {
             setEditing({ name: preset.name, draft: preset }); setError(''); setStatus('')
           }}>
@@ -110,7 +110,7 @@ export function AppearancePresets() {
         if (await savePreset({ name, ink: prefs.ink, paper: prefs.paper })) setSaveName(null)
       }}>
         <header className="sheet-header"><h2 id="preset-save-title">Salvar predefinição</h2></header>
-        <label>Nome da aparência<input required autoFocus maxLength={80} value={saveName}
+        <label>Nome da predefinição<input required autoFocus maxLength={80} value={saveName}
           onChange={e => setSaveName(e.target.value)}/></label>
         {error && <p role="alert">{error}</p>}
         <footer>
@@ -130,8 +130,8 @@ export function AppearancePresets() {
         if (!name || busy) return
         if (await savePreset({ ...editing.draft, name }, editing.name)) setEditing(null)
       }}>
-        <header className="sheet-header"><h2 id="preset-edit-title">Editar aparência</h2></header>
-        <label>Nome da aparência<input required maxLength={80} value={editing.draft.name}
+        <header className="sheet-header"><h2 id="preset-edit-title">Editar predefinição</h2></header>
+        <label>Nome da predefinição<input required maxLength={80} value={editing.draft.name}
           onChange={e => setEditing({ ...editing, draft: { ...editing.draft, name: e.target.value } })}/></label>
         <AppearanceFields value={editing.draft} disabled={busy}
           onChange={colors => setEditing({ ...editing, draft: { ...editing.draft, ...colors } })}/>
@@ -148,13 +148,13 @@ export function AppearancePresets() {
         else { setRemoving(null); setError('') }
       }}>
       <div className="sheet-content">
-        <header className="sheet-header"><h2 id="preset-delete-title">Excluir aparência?</h2></header>
+        <header className="sheet-header"><h2 id="preset-delete-title">Excluir predefinição?</h2></header>
         <p>{removing}</p>
         {error && <p role="alert">{error}</p>}
         <footer>
           <button type="button" disabled={busy} onClick={() => { setRemoving(null); setError('') }}>Cancelar</button>
           <button type="button" className="preset-danger" disabled={busy} onClick={async () => {
-            if (await save(current => ({ ...current, colorPresets: current.colorPresets.filter(item => item.name !== removing) }), 'Aparência excluída.')) setRemoving(null)
+            if (await save(current => ({ ...current, colorPresets: current.colorPresets.filter(item => item.name !== removing) }), 'Predefinição excluída.')) setRemoving(null)
           }}>Excluir</button>
         </footer>
       </div>

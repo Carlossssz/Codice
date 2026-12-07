@@ -17,8 +17,41 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// Milliseconds since 1970: the clock of changes that go to Drive.
+pub(crate) fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// The reading status and percentage of a book, as the library shows them.
+#[derive(serde::Deserialize, Serialize, Clone, Debug, PartialEq)]
+pub struct BookState {
+    pub id: String,
+    pub status: Option<String>,
+    pub progress: Option<i64>,
+}
+
+pub(crate) fn check_state(status: Option<&str>, progress: Option<i64>) -> Result<()> {
+    if status.is_some_and(|status| !["Para ler", "Em leitura", "Lidos"].contains(&status)) || progress.is_some_and(|p| !(0..=100).contains(&p)) {
+        return Err("Estado de leitura inválido.".into());
+    }
+    Ok(())
+}
+
+/// The part of the preferences that goes to Drive: the page colors.
+pub(crate) fn colors_of(json: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "ink": json["ink"], "paper": json["paper"], "colorPresets": json["colorPresets"] })
+}
+
+/// Positions and notes are saved as ReadEra-style JSON objects that carry
+/// the engine's XPointers. CFIs from the previous reader are still accepted
+/// until the reader converts them.
 pub(crate) fn check_cfi(cfi: &str) -> Result<()> {
-    if cfi.len() > 65536 || !cfi.starts_with("epubcfi(") || !cfi.ends_with(')') {
+    let legacy = cfi.starts_with("epubcfi(") && cfi.ends_with(')');
+    let position = cfi.starts_with('{') && cfi.ends_with('}') && serde_json::from_str::<serde_json::Value>(cfi).is_ok_and(|v| v.is_object());
+    if cfi.len() > 65536 || !(legacy || position) {
         return Err("Posição de leitura inválida.".into());
     }
     Ok(())
@@ -34,6 +67,12 @@ pub struct Book {
     description: String,
     cover: Option<String>,
     cfi: Option<String>,
+    /// The EPUB is in the private folder. Without it the book is a preview
+    /// of one kept in Google Drive, downloaded when opened.
+    downloaded: bool,
+    /// Saved in the connected Google Drive account.
+    #[serde(rename = "onDrive")]
+    on_drive: bool,
 }
 
 pub struct Metadata {
@@ -115,6 +154,9 @@ impl Library {
             include_str!("../migrations/004_page_maps.sql"),
             include_str!("../migrations/005_highlight_colors.sql"),
             include_str!("../migrations/006_book_activity.sql"),
+            include_str!("../migrations/007_drive.sql"),
+            include_str!("../migrations/008_drive_versions.sql"),
+            include_str!("../migrations/009_drive_reading.sql"),
         ];
         if version as usize > migrations.len() {
             return Err("Esta biblioteca requer uma versão mais recente do leitor.".into());
@@ -165,8 +207,20 @@ impl Library {
             .lock()
             .map_err(|_| "O banco de dados está indisponível.".into())
     }
-    fn book_path(&self, id: &str) -> PathBuf {
+    /// Path of a book's private copy, for the reading engine.
+    pub(crate) fn book_file(&self, id: &str) -> Result<PathBuf> {
+        valid_id(id)?;
+        let path = self.book_path(id);
+        if !path.is_file() {
+            return Err("Livro ausente da biblioteca.".into());
+        }
+        Ok(path)
+    }
+    pub(crate) fn book_path(&self, id: &str) -> PathBuf {
         self.books.join(format!("{id}.epub"))
+    }
+    pub(crate) fn stage_dir(&self) -> &Path {
+        &self.stage
     }
     pub fn receive_chunk(
         &self,
@@ -239,7 +293,7 @@ impl Library {
             fs::rename(self.stage.join(&id), &path).map_err(err)?;
         }
         tx.execute("INSERT INTO books(id,title,author,publisher,language,description,cover,activity_order)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(activity_order),0)+1 FROM books)) ON CONFLICT(id) DO NOTHING",
+            VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(activity_order),0)+1 FROM books)) ON CONFLICT(id) DO UPDATE SET activity_order=excluded.activity_order",
             params![id,m.title,m.author,m.publisher,m.language,m.description,m.cover]).map_err(err)?;
         if let Some((key, json)) = pages {
             tx.execute(
@@ -251,10 +305,27 @@ impl Library {
         tx.commit().map_err(err)?;
         Ok(id)
     }
-    pub fn delete(&self, id: &str) -> Result<()> {
+    /// Removes a book from the library. With `trash`, its files in Google
+    /// Drive wait in `drive_trash` to be sent to the Drive trash.
+    pub fn delete(&self, id: &str, trash: bool) -> Result<()> {
         valid_id(id)?;
         let mut db = self.db()?;
         let tx = db.transaction().map_err(err)?;
+        if trash {
+            tx.execute(
+                "INSERT OR IGNORE INTO drive_trash(drive_id,account) SELECT drive_id,drive_account FROM books WHERE id=?1 AND drive_id IS NOT NULL AND drive_account IS NOT NULL
+                 UNION ALL SELECT drive_meta_id,drive_account FROM books WHERE id=?1 AND drive_meta_id IS NOT NULL AND drive_account IS NOT NULL",
+                [id],
+            )
+            .map_err(err)?;
+            // The book's data in the app's hidden folder goes with it.
+            tx.execute(
+                "INSERT OR IGNORE INTO drive_trash(drive_id,account,hidden) SELECT file_id,account,1 FROM drive_files WHERE substr(name,1,65)=?1||'.'",
+                [id],
+            )
+            .map_err(err)?;
+        }
+        tx.execute("DELETE FROM drive_files WHERE substr(name,1,65)=?1||'.'", [id]).map_err(err)?;
         if tx
             .execute("DELETE FROM books WHERE id=?1", [id])
             .map_err(err)?
@@ -282,11 +353,16 @@ impl Library {
     }
     pub fn list(&self) -> Result<Vec<Book>> {
         let db = self.db()?;
-        let mut query = db.prepare("SELECT b.id,title,author,publisher,language,description,cover,cfi FROM books b LEFT JOIN positions p ON b.id=p.book_id ORDER BY activity_order DESC,b.rowid DESC").map_err(err)?;
+        let mut query = db.prepare("SELECT b.id,title,author,publisher,language,description,cover,cfi,
+            COALESCE(b.drive_id IS NOT NULL AND b.drive_account=(SELECT account FROM cloud WHERE singleton=1), 0)
+            FROM books b LEFT JOIN positions p ON b.id=p.book_id ORDER BY activity_order DESC,b.rowid DESC").map_err(err)?;
         let rows = query
             .query_map([], |r| {
+                let id: String = r.get(0)?;
                 Ok(Book {
-                    id: r.get(0)?,
+                    downloaded: self.book_path(&id).is_file(),
+                    on_drive: r.get(8)?,
+                    id,
                     title: r.get(1)?,
                     author: r.get(2)?,
                     publisher: r.get(3)?,
@@ -297,7 +373,9 @@ impl Library {
                 })
             })
             .map_err(err)?;
-        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+        // Previews of another account stay hidden until it connects again.
+        let books = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+        Ok(books.into_iter().filter(|book| book.downloaded || book.on_drive).collect())
     }
     pub fn read(&self, id: &str) -> Result<Vec<u8>> {
         valid_id(id)?;
@@ -331,7 +409,7 @@ impl Library {
         if self
             .db()?
             .execute(
-                "UPDATE books SET title=?2,author=?3,cover=?4 WHERE id=?1",
+                "UPDATE books SET title=?2,author=?3,cover=?4,drive_meta_dirty=1 WHERE id=?1",
                 params![id, title, author, cover],
             )
             .map_err(err)?
@@ -343,8 +421,50 @@ impl Library {
     }
     pub fn save_position(&self, id: &str, cfi: &str) -> Result<()> {
         check_cfi(cfi)?;
-        self.db()?.execute("INSERT INTO positions(book_id,cfi) VALUES(?1,?2) ON CONFLICT(book_id) DO UPDATE SET cfi=excluded.cfi, updated_at=unixepoch()",params![id,cfi]).map_err(err)?;
+        let db = self.db()?;
+        db.execute("INSERT INTO positions(book_id,cfi) VALUES(?1,?2) ON CONFLICT(book_id) DO UPDATE SET cfi=excluded.cfi, updated_at=unixepoch()",params![id,cfi]).map_err(err)?;
+        db.execute(
+            "INSERT INTO book_state(book_id,updated_at,dirty) VALUES(?1,?2,1) ON CONFLICT(book_id) DO UPDATE SET updated_at=excluded.updated_at, dirty=1",
+            params![id, now_ms()],
+        )
+        .map_err(err)?;
         Ok(())
+    }
+    /// A change of status or percentage made on this device.
+    pub fn set_state(&self, id: &str, status: Option<&str>, progress: Option<i64>) -> Result<()> {
+        check_state(status, progress)?;
+        self.db()?
+            .execute(
+                "INSERT INTO book_state(book_id,status,progress,updated_at,dirty) SELECT ?1,?2,?3,?4,1 WHERE EXISTS(SELECT 1 FROM books WHERE id=?1)
+                 ON CONFLICT(book_id) DO UPDATE SET status=COALESCE(?2,status), progress=COALESCE(?3,progress), updated_at=?4, dirty=1",
+                params![id, status, progress, now_ms()],
+            )
+            .map_err(err)?;
+        Ok(())
+    }
+    /// States the page had before they were kept here; they count as old, so
+    /// that a newer one from another device wins over them.
+    pub fn seed_states(&self, states: &[BookState]) -> Result<()> {
+        let mut db = self.db()?;
+        let tx = db.transaction().map_err(err)?;
+        for state in states {
+            check_state(state.status.as_deref(), state.progress)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO book_state(book_id,status,progress,updated_at,dirty)
+                 SELECT ?1,?2,?3,COALESCE((SELECT updated_at*1000 FROM positions WHERE book_id=?1),1),1 WHERE EXISTS(SELECT 1 FROM books WHERE id=?1)",
+                params![state.id, state.status, state.progress],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)
+    }
+    pub fn states(&self) -> Result<Vec<BookState>> {
+        let db = self.db()?;
+        let mut query = db.prepare("SELECT book_id,status,progress FROM book_state").map_err(err)?;
+        let rows = query
+            .query_map([], |r| Ok(BookState { id: r.get(0)?, status: r.get(1)?, progress: r.get(2)? }))
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }
     pub fn get_preferences(&self) -> Result<Option<String>> {
         self.db()?
@@ -362,7 +482,18 @@ impl Library {
         {
             return Err("Preferências inválidas.".into());
         }
-        self.db()?.execute("INSERT INTO preferences VALUES(1,?) ON CONFLICT(singleton) DO UPDATE SET json=excluded.json",[json]).map_err(err)?;
+        let db = self.db()?;
+        let before: Option<String> = db.query_row("SELECT json FROM preferences WHERE singleton=1", [], |r| r.get(0)).optional().map_err(err)?;
+        let colors = |json: &str| serde_json::from_str::<serde_json::Value>(json).map(|value| colors_of(&value)).ok();
+        let changed = before.as_deref().and_then(colors) != colors(json);
+        db.execute(
+            "INSERT INTO preferences(singleton,json,colors_updated_at,colors_dirty) VALUES(1,?1,?2,?3)
+             ON CONFLICT(singleton) DO UPDATE SET json=excluded.json,
+             colors_updated_at=CASE WHEN ?3 THEN excluded.colors_updated_at ELSE colors_updated_at END,
+             colors_dirty=CASE WHEN ?3 THEN 1 ELSE colors_dirty END",
+            params![json, now_ms(), changed],
+        )
+        .map_err(err)?;
         Ok(())
     }
 }

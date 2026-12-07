@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Book, Rendition } from 'epubjs'
-import { searchBook, type SearchHit } from './engine'
+import { era, type SearchHit } from './era'
 
-export function Search({ book, view, onClose, onSelect }: {
-  book: Book; view: Rendition; onClose: () => void; onSelect: () => void
+/** Pages searched per engine request, so results arrive while the search runs. */
+const chunk = 60
+
+export function Search({ bookId, pages, onShow, onClose, onSelect }: {
+  bookId: string; pages: number
+  onShow: (hit: SearchHit | null, query: string) => Promise<void>
+  onClose: () => void; onSelect: () => void
 }) {
   const [query, setQuery] = useState('')
   const [matches, setMatches] = useState<SearchHit[]>([])
@@ -11,55 +15,51 @@ export function Search({ book, view, onClose, onSelect }: {
   const [status, setStatus] = useState('')
   const lastQuery = useRef('')
   const work = useRef<AbortController | null>(null)
-  const highlight = useRef('')
   const jumpRequest = useRef(0)
-  function clearHighlight() {
-    if (highlight.current) view.annotations.remove(highlight.current, 'highlight')
-    highlight.current = ''
-  }
   useEffect(() => () => {
     work.current?.abort()
-    if (book.rendition?.annotations) clearHighlight()
-  }, [view, book])
+    void onShow(null, '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   async function jump(items: SearchHit[], index: number, selected = false) {
     if (!items.length) return
     const request = ++jumpRequest.current
-    const task = work.current
     try {
-      clearHighlight()
-      const hit = items[index]
-      await view.display(hit.cfi)
-      if (task?.signal.aborted || request !== jumpRequest.current) return
+      await onShow(items[index], lastQuery.current)
+      if (request !== jumpRequest.current) return
       if (selected) onSelect()
-      else {
-        view.annotations.highlight(hit.cfi)
-        highlight.current = hit.cfi
-        setCurrent(index)
-      }
-    } catch (error) { if (!task?.signal.aborted && request === jumpRequest.current) setStatus(String(error)) }
+      else setCurrent(index)
+    } catch (error) { if (request === jumpRequest.current) setStatus(String(error)) }
   }
   async function runSearch() {
     const term = query.trim()
     if (!term) return
-    if (lastQuery.current === term && matches.length) {
+    if (lastQuery.current === term && matches.length && !work.current) {
       await jump(matches, (current + 1) % matches.length)
       return
     }
     work.current?.abort()
     const task = new AbortController()
     work.current = task
-    clearHighlight()
+    lastQuery.current = term
     setMatches([])
     setCurrent(-1)
     setStatus('Pesquisando…')
+    const found: SearchHit[] = []
     try {
-      const result = await searchBook(book, term, task.signal)
+      for (let from = 0; from < pages && !task.signal.aborted; from += chunk) {
+        const hits = await era.search(bookId, term, from, Math.min(pages - 1, from + chunk - 1))
+        if (task.signal.aborted) return
+        if (!hits.length) continue
+        found.push(...hits)
+        setMatches([...found])
+        if (found.length === hits.length) await jump(found, 0)
+        setStatus(`Pesquisando… ${Math.round(100 * Math.min(pages, from + chunk) / pages)}%`)
+      }
       if (task.signal.aborted) return
-      lastQuery.current = term
-      setMatches(result)
-      setStatus(result.length + (result.length === 1 ? ' resultado' : ' resultados'))
-      await jump(result, 0)
+      setStatus(found.length + (found.length === 1 ? ' resultado' : ' resultados'))
     } catch (error) { if (!task.signal.aborted) setStatus(String(error)) }
+    finally { if (work.current === task) work.current = null }
   }
   return <section className="reader-search" aria-label="Pesquisa no livro">
     <form onSubmit={e => { e.preventDefault(); void runSearch() }}>
@@ -68,7 +68,7 @@ export function Search({ book, view, onClose, onSelect }: {
     </form>
     <span role="status">{status}</span>
     {matches.length > 0 && <ol>{matches.map((hit, index) =>
-      <li key={hit.cfi}><button aria-current={current === index} onClick={() => void jump(matches, index, true)}>{hit.excerpt}</button></li>
+      <li key={hit.start + ':' + index}><button aria-current={current === index} onClick={() => void jump(matches, index, true)}>{hit.excerpt}</button></li>
     )}</ol>}
   </section>
 }

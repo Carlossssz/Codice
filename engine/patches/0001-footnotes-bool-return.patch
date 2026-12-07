@@ -1,0 +1,13 @@
+diff --git a/eraepub/src/FootnotesPrinter.cpp b/eraepub/src/FootnotesPrinter.cpp
+index dcda1f8..b77db29 100644
+--- a/eraepub/src/FootnotesPrinter.cpp
++++ b/eraepub/src/FootnotesPrinter.cpp
+@@ -412,7 +412,7 @@ bool FootnotesPrinter::PrintLinksList(LVArray<LinkStruct> LinksList)
+             ldomNode *parent = found->getParentNode();
+             if (parent == NULL)
+             {
+-                return NULL;
++                return false;
+             }
+             writer_->OnTagOpen(L"", L"section");
+             writer_->OnAttribute(L"", L"id", href.c_str());

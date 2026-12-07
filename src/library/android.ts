@@ -13,6 +13,8 @@ type ReadRequest = { kind: 'book'; id: string } | { kind: 'epub'; token: string;
 type ReaderTouch = { phase: 'down'; x: number; y: number } | { phase: 'end' }
 const readerTouches = new EventTarget()
 const readerViewport = new EventTarget()
+/** Replies to Google sign-in requests (google.ts). */
+export const googleReplies = new EventTarget()
 
 export function fullscreenViewport(): Promise<{ width: number; height: number } | null> {
   if (!window.FolioWidget) return Promise.resolve(/Android/i.test(navigator.userAgent) ? null : { width: innerWidth, height: innerHeight })
@@ -47,6 +49,10 @@ export function listenForAndroidRead(open: (request: ReadRequest) => void) {
       const width = Math.round(request.width / devicePixelRatio)
       const height = Math.round(request.height / devicePixelRatio)
       if (width > 0 && height > 0) readerViewport.dispatchEvent(new CustomEvent('size', { detail: { width, height } }))
+      return
+    }
+    if (request?.kind === 'google' && Number.isSafeInteger(request.request)) {
+      googleReplies.dispatchEvent(new CustomEvent('reply', { detail: request }))
       return
     }
     if (request?.kind === 'reader-touch') {

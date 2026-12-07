@@ -15,14 +15,15 @@ export async function loadPreferences(): Promise<Preferences> {
   prefs.horizontalMargin = Math.round(validMargin(raw.horizontalMargin) ? raw.horizontalMargin :
     ((validMargin(raw.left) ? raw.left : defaults.horizontalMargin) +
       (validMargin(raw.right) ? raw.right : defaults.horizontalMargin)) / 2)
-  const ranges = { size: [12, 40], leading: [1, 2.5], tracking: [0, 4] } as const
+  const ranges = { size: [12, 40], leading: [1, 2.5] } as const
   for (const key of Object.keys(ranges) as (keyof typeof ranges)[]) {
     const value = raw[key]
     const [min, max] = ranges[key]
     if (Number.isFinite(value) && value >= min && value <= max) prefs[key] = value
   }
   for (const key of ['ink', 'paper'] as const) if (/^#[0-9a-f]{6}$/i.test(raw[key])) prefs[key] = raw[key]
-  if (['Georgia, serif', 'sans-serif', 'serif', 'monospace'].includes(raw.family)) prefs.family = raw.family
+  if (['Georgia, serif', 'sans-serif', 'serif'].includes(raw.family) ||
+    (typeof raw.family === 'string' && /^font:[^\u0000-\u001f]{1,100}$/.test(raw.family))) prefs.family = raw.family
   if (['original', 'left', 'center', 'right', 'justify'].includes(raw.alignment)) prefs.alignment = raw.alignment
   if (['none', 'always'].includes(raw.spread)) prefs.spread = raw.spread
   if (typeof raw.margins === 'boolean') prefs.margins = raw.margins

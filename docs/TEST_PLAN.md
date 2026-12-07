@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | Formatos | Abrir EPUB 2 com NCX e EPUB 3 com nav, depois livros com muitas seções, imagens, RTL e fontes | Ordem, capa e conteúdo corretos, ausência de scripts da publicação |
 | Arquivos | Importar duas vezes, reiniciar, tentar ZIP inválido, nomes relativos inseguros, expansão excessiva e DRM | Um livro privado por hash e erro legível para arquivos recusados |
-| Paginação | Registrar CFI, mudar largura, cor, fonte, margens, orientação e uma/duas páginas | Texto preservado ao restaurar; total global conferido contra navegação manual antes de exibi-lo |
+| Paginação | Registrar a posição (XPointer), mudar largura, cor, fonte, margens, orientação e uma/duas páginas | Texto preservado ao restaurar; total global conferido contra navegação manual antes de exibi-lo |
 | Interação | Selecionar com mouse e toque, pesquisar frase em outro capítulo, voltar pelo CFI | Resultado correto após reflow e reinício |
 | Histórico | Alternar entre leitura, inatividade e segundo plano | Tempo inativo excluído e sessões idempotentes |
 | Drive | Fazer login em dois dispositivos; interromper upload e editar offline em ambos; reconectar duas vezes | Sem duplicação; exclusões e versões reconciliadas; conflitos preservados |

@@ -4,6 +4,10 @@ import { readMetadata, type Metadata } from "./metadata";
 export interface Book extends Metadata {
   id: string;
   cfi: string | null;
+  /** The EPUB is on this device; otherwise the book is a preview of one in Google Drive. */
+  downloaded: boolean;
+  /** Saved in the connected Google Drive account. */
+  onDrive: boolean;
 }
 export const deleteBook = (id: string) => invoke<void>("delete_book", { id });
 export const listBooks = () => invoke<Book[]>("list_books");

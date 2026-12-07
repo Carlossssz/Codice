@@ -1,4 +1,4 @@
-use crate::library::{check_cfi, Library, Result};
+use crate::library::{check_cfi, now_ms, Library, Result};
 use rusqlite::params;
 use serde::Serialize;
 use tauri::State;
@@ -63,25 +63,35 @@ pub fn add_reading_item(
         }
         Some(color.to_ascii_lowercase())
     };
-    state
-        .db()?
-        .execute(
-            "INSERT INTO reading_items(book_id,cfi,label,excerpt,color) VALUES(?1,?2,?3,?4,?5)
-         ON CONFLICT(book_id,cfi,excerpt) DO UPDATE SET color=excluded.color",
-            params![book_id, cfi, label, excerpt, color],
-        )
+    let mut db = state.db()?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    let now = now_ms();
+    tx.execute(
+        "INSERT INTO reading_items(book_id,cfi,label,excerpt,color,updated_at) VALUES(?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(book_id,cfi,excerpt) DO UPDATE SET color=excluded.color, updated_at=excluded.updated_at",
+        params![book_id, cfi, label, excerpt, color, now],
+    )
+    .map_err(|e| e.to_string())?;
+    // Made again after a deletion: the deletion no longer counts.
+    tx.execute("DELETE FROM reading_item_deletions WHERE book_id=?1 AND cfi=?2 AND excerpt=?3", params![book_id, cfi, excerpt])
         .map_err(|e| e.to_string())?;
-    Ok(())
+    tx.execute("UPDATE books SET items_dirty=1 WHERE id=?1", [&book_id]).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn remove_reading_item(state: State<Library>, book_id: String, id: i64) -> Result<()> {
-    state
-        .db()?
-        .execute(
-            "DELETE FROM reading_items WHERE book_id=?1 AND id=?2",
-            params![book_id, id],
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(())
+    let mut db = state.db()?;
+    let tx = db.transaction().map_err(|e| e.to_string())?;
+    // Remembered, so that a sync does not bring it back from another device.
+    tx.execute(
+        "INSERT INTO reading_item_deletions(book_id,cfi,excerpt,deleted_at) SELECT book_id,cfi,excerpt,?3 FROM reading_items WHERE book_id=?1 AND id=?2
+         ON CONFLICT(book_id,cfi,excerpt) DO UPDATE SET deleted_at=excluded.deleted_at",
+        params![book_id, id, now_ms()],
+    )
+    .map_err(|e| e.to_string())?;
+    if tx.execute("DELETE FROM reading_items WHERE book_id=?1 AND id=?2", params![book_id, id]).map_err(|e| e.to_string())? > 0 {
+        tx.execute("UPDATE books SET items_dirty=1 WHERE id=?1", [&book_id]).map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())
 }

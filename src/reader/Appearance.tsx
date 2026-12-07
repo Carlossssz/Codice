@@ -1,12 +1,10 @@
 import { type Preferences } from './engine'
+import { useState } from 'react'
 import { Choice, type Option } from '../Choice'
+import { builtinFonts, importFont, pickFontFile, userPrefix, useUserFonts } from './fonts'
 
 type Props = { value: Preferences; onChange: (prefs: Preferences) => void; onCreatePreset?: () => void }
 
-const fonts = [
-  { value: 'Georgia, serif', label: 'Georgia' }, { value: 'sans-serif', label: 'Sem serifa' },
-  { value: 'serif', label: 'Serifada do sistema' }, { value: 'monospace', label: 'Monoespaçada' }
-]
 const layouts: Option<Preferences['spread']>[] = [
   { value: 'none', label: 'Uma página' }, { value: 'always', label: 'Duas páginas' }
 ]
@@ -18,13 +16,24 @@ const alignments: Option<Preferences['alignment']>[] = [
 const adjustments = [
   ['size', 'Tamanho da fonte', 12, 40, 1, 'px'],
   ['leading', 'Altura da linha', 1, 2.5, 0.1, ''],
-  ['tracking', 'Espaço entre letras', 0, 4, 0.1, 'px'],
   ['horizontalMargin', 'Margem horizontal', 0, 64, 1, 'px'],
 ] as const
 
 export function Appearance({ value, onChange, onCreatePreset }: Props) {
   function change<K extends keyof Preferences>(key: K, next: Preferences[K]) {
     onChange({ ...value, [key]: next })
+  }
+  const userFonts = useUserFonts()
+  const [fontError, setFontError] = useState('')
+  const fonts = [...builtinFonts, ...userFonts.map(font => ({ value: userPrefix + font.family, label: font.family }))]
+  async function addFont() {
+    setFontError('')
+    try {
+      const file = await pickFontFile()
+      if (file) change('family', userPrefix + await importFont(file))
+    } catch (cause) {
+      setFontError(cause instanceof Error ? cause.message : String(cause))
+    }
   }
   return <section className="reader-settings" aria-label="Personalização">
     {(onCreatePreset || value.colorPresets.length > 0) && <div className="reader-choice reader-preset-choice">Predefinição de cores
@@ -40,7 +49,9 @@ export function Appearance({ value, onChange, onCreatePreset }: Props) {
           if (preset) onChange({ ...value, ink: preset.ink, paper: preset.paper })
         }}/>
     </div>}
-    <div className="reader-choice">Fonte<Choice label="Fonte" value={value.family} options={fonts} onChange={next => change('family', next)}/></div>
+    <div className="reader-choice">Fonte<Choice label="Fonte" value={value.family} options={fonts} onChange={next => change('family', next)}
+      action={{ label: 'Importar fonte', run: () => void addFont() }}/>
+      {fontError && <p className="reader-font-error" role="alert">{fontError}</p>}</div>
     <div className="reader-choice">Alinhamento<Choice label="Alinhamento" value={value.alignment} options={alignments} onChange={next => change('alignment', next)}/></div>
     <div className="reader-choice">Layout<Choice label="Layout" value={value.spread} options={layouts} onChange={next => change('spread', next)}/></div>
     <button className="reader-margin-toggle" type="button" role="switch" aria-checked={value.margins}

@@ -1,0 +1,63 @@
+# Códice: instruções para o Claude
+
+Códice (antes Fólio) é um leitor de EPUB local para Android e Windows, feito com Tauri 2: interface em React/TypeScript dentro do WebView e processo nativo em Rust. Responda em português do Brasil.
+
+## Prioridades do dono do projeto (Carlos)
+
+- O Android vem primeiro. Depois vem a versão local para Windows e, por último, o Google Drive (docs/ROADMAP.md).
+- **O design visual é dele e deve ser mantido.** Mudanças no leitor não podem alterar a aparência das barras, do índice, das prévias, do rodapé com a contagem, das aparências ou do menu de seleção.
+- A leitura usa o motor do ReadEra (decisão dele, de 05/12/2026). Não volte para o epub.js nem para paginação com CSS.
+- A opção "Espaço entre letras" foi removida a pedido dele. Não a recoloque.
+
+## Como a leitura funciona
+
+O leitor usa o **EraEPUB**, o motor de EPUB do ReadEra (The OpenReadEra Project, GPL-2.0, baseado no CoolReader). Ele foi encontrado por engenharia reversa do APK do ReadEra com o REA (github.com/morluto/rea) e o JADX.
+
+1. `src-tauri/src/era/` inicia o motor como **programa separado** e conversa com ele por dois FIFOs, como faz o ReadEra. O protocolo está em `protocol.rs`, o processo e os timeouts em `process.rs`, e os comandos Tauri `era_*` em `mod.rs`. Se o motor cair, ele é reiniciado e o pedido é repetido.
+2. O motor carrega a cópia privada do EPUB, monta o livro inteiro como um só documento e o divide em páginas. A **paginação é global**, para o livro todo.
+3. `src/reader/era.ts` transforma as preferências em layout para o motor (`layoutFor`) e calcula o `configHash`. `PageCache` guarda os bitmaps RGBA das páginas, que são desenhados em canvas.
+4. **Posição** (coluna `positions.cfi` e `reading_items.cfi`): JSON no formato do ReadEra, `{xPath, xPathEnd?, page, pagesCount, ratio, configHash, version: 2}`. A página é sempre encontrada de novo pelo `xPath` (XPointer do CoolReader); `ratio` é a reserva. CFIs do leitor antigo são aceitos e convertidos na abertura (`legacy.rs` e a migração em `Reader.tsx`).
+5. Seleção (`selection.ts`), citações (`highlights.ts` e `MarkLayer.tsx`), busca e links usam as caixas de caracteres e os XPointers que o motor informa.
+6. **Duas páginas:** o motor usa duas colunas e conta páginas por spread. A interface mostra páginas simples (spread × 2). `era_range_boxes` recebe a coluna (2 × spread, + 1 para a direita).
+
+Mapeamento das preferências: altura da linha ÷ 1,25 arredondada para os valores aceitos (80–200%); tamanho × devicePixelRatio. Qualquer alinhamento diferente de "original" descarta o CSS do livro e mantém suas fontes, como no ReadEra. "Georgia" usa a fonte Gelasio (OFL), embutida em `src-tauri/fonts`. As outras famílias usam fontes do sistema (`fonts.rs`).
+
+## Google Drive (dezembro de 2026)
+
+- Na pasta visível "Códice" ficam só os EPUBs. O resto vai para a pasta oculta do app no Drive (`appDataFolder`, escopo `drive.appdata`), que não aparece no Drive (decisão do Carlos, 07/12/2026). Um arquivo por tipo, para enviar só o que mudou: `<sha>.details` (título, autor, editora, idioma, descrição, capa), `<sha>.state` (status, porcentagem e posição), `<sha>.items` (citações e marcadores) e `colors` (tinta, papel e aparências salvas). As outras configurações ficam no aparelho.
+- Regras de conflito (`drive_data.rs`): estado e cores, vence a mudança mais recente (`updatedAt` em ms); citações e marcadores se juntam item a item, e um item apagado fica registrado (`reading_item_deletions`) para não voltar. Detalhes: a edição local ainda não enviada vence. Cada aparelho guarda a versão de cada arquivo do Drive (`drive_files`) e só baixa o que mudou.
+- Status e porcentagem vivem no localStorage (`libraryState.ts`) e são copiados para `book_state` no banco, que a sincronização lê. Excluir um livro apaga também os arquivos ocultos dele; a pasta "Códice/Dados" das versões anteriores é migrada e vai para a lixeira.
+- Escopo `drive.file`: o app só enxerga o que ele mesmo criou. Os arquivos são marcados com `appProperties` (`codice`=`book`/`data`/`folder`, `sha`=id do livro).
+- Login só no Android: o seletor de contas do Android e o `AuthorizationClient` do Play Services (`GoogleAccount.kt`, escopos `drive.file` e `drive.appdata`), pelo canal `FolioWidget` (`src/library/google.ts`). O token vive só na memória. O HTTP do Drive está em Rust (`src-tauri/src/drive.rs`, ureq).
+- Um livro sem EPUB local é uma prévia (capa em cinza, no fim da biblioteca, depois do marcador "Não baixados"). Tocar nela só baixa o livro; sem internet, um aviso rápido (`app-toast`) diz isso. O widget do Android baixa e abre. "Remover download" mantém a prévia. Excluir manda os arquivos para a lixeira do Drive (`drive_trash`, refeito na sincronização). A sincronização roda ao abrir o app, depois de importar ou editar metadados, ao puxar a biblioteca para baixo, ao voltar ao app depois de 5 min e, se houver algo pendente (`drive_pending`), ao fechar um livro ou sair do app.
+- Funcionar exige um cliente OAuth "Android" no Google Cloud (pacote `br.com.leitorepub.app` + SHA-1 da assinatura). Sem ele o login falha com o erro 10.
+
+## Motor (`engine/`)
+
+- `openreadera-src.zip`: fontes do motor com o patch de `patches/`. O CMake descompacta o arquivo em `engine/openreadera/` (ignorado pelo git).
+- `android/<abi>/liberaepub.so`: executáveis estáticos (musl, Zig). O Gradle os inclui como jniLibs (`useLegacyPackaging = true`), e o Rust os encontra pela pasta da própria biblioteca (`dladdr`).
+- `build-android.ps1` recompila com o NDK, se o executável musl não rodar no aparelho. `build-musl.sh` recompila com o Zig.
+- Para compilar é obrigatório usar `-fno-delete-null-pointer-checks`. Sem isso o motor trava ao abrir livros. Detalhes em engine/README.md.
+- **Windows:** o orebridge usa FIFOs POSIX, então no Windows `Process::spawn` devolve "motor indisponível". O próximo passo dessa etapa é portar a fila (`orebridge/StQueue.cpp`) para os pipes nomeados do Windows e gerar `eraepub.exe` ao lado do executável.
+
+## Comandos
+
+```powershell
+npm install
+npm run build                      # tsc + vite
+npm run tauri -- android dev       # emulador ou aparelho
+npm test                           # metadados; o leitor só roda com CODICE_ERAEPUB
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+Os testes do leitor (`tests/reader.test.mjs`) usam `tests/era-bridge.mjs`, uma ponte que roda o motor real para o navegador. Eles exigem `CODICE_ERAEPUB` apontando para um motor compilado para a máquina e usam o Edge, a menos que `PLAYWRIGHT_CHANNEL` diga outro. `CODICE_ERAEPUB` também substitui o caminho do motor no app.
+
+## Pendências (dezembro de 2026)
+
+1. Repetir no emulador x86_64 o teste que passou no Redmi (06/12/2026, `node tests/android-usb.mjs <serial>`, evidências em docs/PROGRESS.md). Se o motor não iniciar, rodar `engine\build-android.ps1`.
+2. Versão Windows do motor (ver acima).
+
+## Mais contexto
+
+- docs/ARCHITECTURE.md, docs/TECHNICAL_DECISIONS.md, docs/PROGRESS.md e engine/README.md.
+- Projeto "Engenharia Reversa" no claude.ai: notas da instalação do REA, achados do ReadEra (chaves de configuração, formato da posição, banco de dados) e o progresso desta troca de motor.
