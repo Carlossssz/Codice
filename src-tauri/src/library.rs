@@ -227,6 +227,7 @@ impl Library {
             include_str!("../migrations/008_drive_versions.sql"),
             include_str!("../migrations/009_drive_reading.sql"),
             include_str!("../migrations/010_finished_at.sql"),
+            include_str!("../migrations/011_collections_sync.sql"),
         ];
         if version as usize > migrations.len() {
             return Err("Esta biblioteca requer uma versão mais recente do leitor.".into());

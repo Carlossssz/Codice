@@ -68,9 +68,9 @@ fn upgrade_from_v1_keeps_existing_rows_and_installs_foreign_keys() {
     drop(db);
     let library = Library::open(root.path()).unwrap();
     let db = library.db().unwrap();
-    db.execute("INSERT INTO collections VALUES('c','Coleção')", [])
+    db.execute("INSERT INTO collections(id,name) VALUES('c','Coleção')", [])
         .unwrap();
-    db.execute("INSERT INTO memberships VALUES('c',?)", [&id])
+    db.execute("INSERT INTO memberships(collection_id,book_id) VALUES('c',?)", [&id])
         .unwrap();
     db.execute("DELETE FROM collections WHERE id='c'", [])
         .unwrap();
@@ -362,4 +362,65 @@ fn reading_state_quotes_and_colors_join_across_devices() {
     assert_eq!(queued, [("H1".to_string(), 1)]);
     let left: i64 = db().query_row("SELECT COUNT(*) FROM drive_files", [], |r| r.get(0)).unwrap();
     assert_eq!(left, 1);
+}
+
+#[test]
+fn collections_join_across_devices() {
+    use crate::drive_data::*;
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::open(root.path()).unwrap();
+    let a = library.stage(&epub(&[])).unwrap();
+    library.import(a.clone(), metadata("Livro A"), None).unwrap();
+    let b = library.stage(&epub(&[("OPS/b.xhtml", b"<p>B</p>")])).unwrap();
+    library.import(b.clone(), metadata("Livro B"), None).unwrap();
+    let db = || library.db().unwrap();
+    // Here: "Aventura" with A, renamed at 100; "Velha", deleted at 300; B taken
+    // out of "Aventura" at 300.
+    db().execute("INSERT INTO collections(id,name,updated_at) VALUES('c1','Aventura',100)", []).unwrap();
+    db().execute("INSERT INTO memberships(collection_id,book_id,updated_at) VALUES('c1',?1,100)", [&a]).unwrap();
+    db().execute("INSERT INTO collection_deletions(id,deleted_at) VALUES('c3',300)", []).unwrap();
+    db().execute("INSERT INTO membership_removals(collection_id,book_id,removed_at) VALUES('c1',?1,300)", [&b]).unwrap();
+    // Nothing was ever sent before: the migration marks existing collections.
+    let (mine, _) = local_collections(&library).unwrap();
+    assert_eq!(mine.collections.len(), 1);
+
+    let theirs = CollectionsData {
+        version: 1,
+        collections: vec![
+            CollectionEntry { id: "c1".into(), name: "Aventuras".into(), updated_at: 200 },
+            CollectionEntry { id: "c2".into(), name: "Clássicos".into(), updated_at: 150 },
+            CollectionEntry { id: "c3".into(), name: "Velha".into(), updated_at: 200 },
+            CollectionEntry { id: "c4".into(), name: " ".into(), updated_at: 200 },
+        ],
+        deleted: vec![],
+        members: vec![
+            Member { collection: "c1".into(), book: b.clone(), updated_at: 250 },
+            Member { collection: "c2".into(), book: a.clone(), updated_at: 150 },
+            Member { collection: "c2".into(), book: "f".repeat(64), updated_at: 150 },
+        ],
+        removed: vec![MemberRemoval { collection: "c1".into(), book: a.clone(), removed_at: 50 }],
+    };
+    assert!(apply_collections(&library, &theirs).unwrap());
+    let (joined, _) = local_collections(&library).unwrap();
+    // The newer name wins; the collection deleted here stays deleted; an
+    // empty name is refused.
+    let names: Vec<(&str, &str)> = joined.collections.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+    assert_eq!(names, [("c1", "Aventuras"), ("c2", "Clássicos")]);
+    // A stays in "Aventura" (taken out earlier elsewhere, added later here);
+    // B stays out (taken out here after it was added there); A joins "Clássicos".
+    let members: Vec<(&str, &str)> = joined.members.iter().map(|m| (m.collection.as_str(), m.book.as_str())).collect();
+    assert_eq!(members, [("c1", a.as_str()), ("c2", a.as_str())]);
+    // Sent back: what is here, keeping the book this device does not have.
+    let out = outgoing_collections(&joined, &theirs);
+    assert!(out.members.iter().any(|m| m.book == "f".repeat(64)));
+    assert!(out.deleted.iter().any(|d| d.id == "c3"));
+    // Applying the same copy again changes nothing; once sent, nothing is pending.
+    assert!(!apply_collections(&library, &theirs).unwrap());
+    collections_sent(&library, &joined).unwrap();
+    assert!(!local_collections(&library).unwrap().1);
+    // A deletion from elsewhere newer than the collection removes it and its books.
+    let gone = CollectionsData { version: 1, collections: vec![], deleted: vec![CollectionDeletion { id: "c2".into(), deleted_at: 400 }], members: vec![], removed: vec![] };
+    assert!(apply_collections(&library, &gone).unwrap());
+    let (after, _) = local_collections(&library).unwrap();
+    assert!(after.collections.iter().all(|c| c.id != "c2") && after.members.iter().all(|m| m.collection != "c2"));
 }

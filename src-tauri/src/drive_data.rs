@@ -5,7 +5,8 @@
 //! - state: status, percentage and position; the newest change wins;
 //! - items: quotes and bookmarks, joined item by item; a deletion is kept so
 //!   that another device does not bring the item back;
-//! - colors: ink, paper and the saved appearances; the newest change wins.
+//! - colors: ink, paper and the saved appearances; the newest change wins;
+//! - collections: each collection and each book in one, joined like items.
 //!
 //! These functions only read and write the database; drive.rs moves the files.
 
@@ -300,6 +301,199 @@ pub fn colors_sent(library: &Library, data: &ColorsData) -> Result<()> {
         .db()?
         .execute("UPDATE preferences SET colors_dirty=0 WHERE singleton=1 AND colors_updated_at=?1", [data.updated_at])
         .map_err(err)?;
+    Ok(())
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CollectionEntry {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CollectionDeletion {
+    pub id: String,
+    #[serde(rename = "deletedAt")]
+    pub deleted_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Member {
+    pub collection: String,
+    pub book: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MemberRemoval {
+    pub collection: String,
+    pub book: String,
+    #[serde(rename = "removedAt")]
+    pub removed_at: i64,
+}
+
+/// The collections, the books in each one, and what was deleted or taken out.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CollectionsData {
+    pub version: u32,
+    pub collections: Vec<CollectionEntry>,
+    #[serde(default)]
+    pub deleted: Vec<CollectionDeletion>,
+    #[serde(default)]
+    pub members: Vec<Member>,
+    #[serde(default)]
+    pub removed: Vec<MemberRemoval>,
+}
+
+impl CollectionsData {
+    pub fn is_empty(&self) -> bool {
+        self.collections.is_empty() && self.deleted.is_empty() && self.members.is_empty() && self.removed.is_empty()
+    }
+}
+
+fn rows<T>(db: &rusqlite::Connection, sql: &str, map: impl FnMut(&rusqlite::Row) -> rusqlite::Result<T>) -> Result<Vec<T>> {
+    let mut query = db.prepare(sql).map_err(err)?;
+    let list = query.query_map([], map).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+    Ok(list)
+}
+
+/// This device's collections, in a fixed order, and whether they changed
+/// since they were sent.
+pub fn local_collections(library: &Library) -> Result<(CollectionsData, bool)> {
+    let db = library.db()?;
+    let dirty: bool = db
+        .query_row("SELECT dirty FROM collections_sync WHERE singleton=1", [], |r| r.get::<_, i64>(0))
+        .optional()
+        .map_err(err)?
+        .is_some_and(|dirty| dirty != 0);
+    let collections = rows(&db, "SELECT id,name,updated_at FROM collections ORDER BY id", |r| {
+        Ok(CollectionEntry { id: r.get(0)?, name: r.get(1)?, updated_at: r.get(2)? })
+    })?;
+    let deleted = rows(&db, "SELECT id,deleted_at FROM collection_deletions ORDER BY id", |r| {
+        Ok(CollectionDeletion { id: r.get(0)?, deleted_at: r.get(1)? })
+    })?;
+    let members = rows(&db, "SELECT collection_id,book_id,updated_at FROM memberships ORDER BY collection_id,book_id", |r| {
+        Ok(Member { collection: r.get(0)?, book: r.get(1)?, updated_at: r.get(2)? })
+    })?;
+    let removed = rows(&db, "SELECT collection_id,book_id,removed_at FROM membership_removals ORDER BY collection_id,book_id", |r| {
+        Ok(MemberRemoval { collection: r.get(0)?, book: r.get(1)?, removed_at: r.get(2)? })
+    })?;
+    Ok((CollectionsData { version: 1, collections, deleted, members, removed }, dirty))
+}
+
+fn valid_key(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// Joins the collections from another device with the ones here: for each
+/// collection and each book in one, the newest change wins, a deletion too.
+pub fn apply_collections(library: &Library, data: &CollectionsData) -> Result<bool> {
+    let mut db = library.db()?;
+    let tx = db.transaction().map_err(err)?;
+    let mut changed = 0;
+    for deletion in data.deleted.iter().filter(|d| valid_key(&d.id)) {
+        changed += tx
+            .execute("DELETE FROM collections WHERE id=?1 AND updated_at<=?2", params![deletion.id, deletion.deleted_at])
+            .map_err(err)?;
+        tx.execute(
+            "INSERT INTO collection_deletions(id,deleted_at) VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET deleted_at=MAX(deleted_at, excluded.deleted_at)",
+            params![deletion.id, deletion.deleted_at],
+        )
+        .map_err(err)?;
+    }
+    for collection in data.collections.iter().filter(|c| valid_key(&c.id)) {
+        let Ok(name) = crate::collections::checked_name(&collection.name) else { continue };
+        let deleted_after: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM collection_deletions WHERE id=?1 AND deleted_at>=?2)",
+                params![collection.id, collection.updated_at],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if deleted_after {
+            continue;
+        }
+        tx.execute("DELETE FROM collection_deletions WHERE id=?1", [&collection.id]).map_err(err)?;
+        changed += tx
+            .execute(
+                "INSERT INTO collections(id,name,updated_at) VALUES(?1,?2,?3)
+                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at
+                 WHERE collections.updated_at < excluded.updated_at",
+                params![collection.id, name, collection.updated_at],
+            )
+            .map_err(err)?;
+    }
+    for removal in data.removed.iter().filter(|r| valid_key(&r.collection) && valid_key(&r.book)) {
+        changed += tx
+            .execute(
+                "DELETE FROM memberships WHERE collection_id=?1 AND book_id=?2 AND updated_at<=?3",
+                params![removal.collection, removal.book, removal.removed_at],
+            )
+            .map_err(err)?;
+        tx.execute(
+            "INSERT INTO membership_removals(collection_id,book_id,removed_at) VALUES(?1,?2,?3)
+             ON CONFLICT(collection_id,book_id) DO UPDATE SET removed_at=MAX(removed_at, excluded.removed_at)",
+            params![removal.collection, removal.book, removal.removed_at],
+        )
+        .map_err(err)?;
+    }
+    for member in data.members.iter().filter(|m| valid_key(&m.collection) && valid_key(&m.book)) {
+        // Only between a collection and a book that are here.
+        let usable: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM collections WHERE id=?1) AND EXISTS(SELECT 1 FROM books WHERE id=?2)
+                 AND NOT EXISTS(SELECT 1 FROM membership_removals WHERE collection_id=?1 AND book_id=?2 AND removed_at>=?3)",
+                params![member.collection, member.book, member.updated_at],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if !usable {
+            continue;
+        }
+        tx.execute(
+            "DELETE FROM membership_removals WHERE collection_id=?1 AND book_id=?2",
+            params![member.collection, member.book],
+        )
+        .map_err(err)?;
+        changed += tx
+            .execute(
+                "INSERT INTO memberships(collection_id,book_id,updated_at) VALUES(?1,?2,?3)
+                 ON CONFLICT(collection_id,book_id) DO UPDATE SET updated_at=excluded.updated_at
+                 WHERE memberships.updated_at < excluded.updated_at",
+                params![member.collection, member.book, member.updated_at],
+            )
+            .map_err(err)?;
+    }
+    tx.commit().map_err(err)?;
+    Ok(changed > 0)
+}
+
+/// What goes to Drive after reading another device's copy: this device's
+/// collections, plus that copy's books in a collection that are not on this
+/// device yet, so that sending does not take them out for everyone.
+pub fn outgoing_collections(mine: &CollectionsData, theirs: &CollectionsData) -> CollectionsData {
+    let mut out = mine.clone();
+    for member in &theirs.members {
+        let here = mine.members.iter().any(|m| m.collection == member.collection && m.book == member.book);
+        let removed = mine.removed.iter().any(|r| r.collection == member.collection && r.book == member.book && r.removed_at >= member.updated_at);
+        let collection_gone = mine.deleted.iter().any(|d| d.id == member.collection);
+        if !here && !removed && !collection_gone {
+            out.members.push(member.clone());
+        }
+    }
+    out.members.sort();
+    out
+}
+
+/// Sent: unless the collections changed again meanwhile.
+pub fn collections_sent(library: &Library, sent: &CollectionsData) -> Result<()> {
+    let (now, _) = local_collections(library)?;
+    if now == *sent {
+        library.db()?.execute("UPDATE collections_sync SET dirty=0 WHERE singleton=1", []).map_err(err)?;
+    }
     Ok(())
 }
 

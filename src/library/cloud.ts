@@ -11,6 +11,8 @@ export type SyncReport = {
   reading: number
   /** The page colors came from another device. */
   colors: boolean
+  /** Collections came from another device. */
+  collections?: boolean
 }
 
 const auth = 'auth:'

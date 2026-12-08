@@ -790,3 +790,4 @@ dialog.book-page::backdrop { background: #000; }
 .title-sync { display: grid; place-items: center; margin-left: 12px; opacity: 0; animation: title-sync-in .3s ease .5s forwards; }
 .library .title-sync svg { width: 17px; height: 17px; fill: none; stroke: #c99a5b; stroke-width: 2.4; stroke-linecap: round; animation: pull-spin 1s linear infinite; }
 @keyframes title-sync-in { to { opacity: .75; } }
+.collections-intro .settings-icon { flex: none; }

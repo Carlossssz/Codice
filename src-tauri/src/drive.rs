@@ -454,18 +454,20 @@ pub struct SyncReport {
     reading: usize,
     /// The page colors came from another device.
     colors: bool,
+    /// Collections came from another device.
+    collections: bool,
     removed: usize,
     failed: Vec<String>,
 }
 
 /// The hidden files on Drive, by name ("<book>.details", "<book>.state",
-/// "<book>.items", "colors"), with their id and version.
+/// "<book>.items", "colors", "collections"), with their id and version.
 type Hidden = HashMap<String, (String, Option<String>)>;
 
 fn hidden_name(file: &RemoteFile) -> Option<(String, Option<String>)> {
     let kind = file.properties.get("codice")?;
-    if kind == "colors" {
-        return Some(("colors".into(), None));
+    if kind == "colors" || kind == "collections" {
+        return Some((kind.clone(), None));
     }
     if !["details", "state", "items"].contains(&kind.as_str()) {
         return None;
@@ -654,6 +656,8 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
     }
     let result = sync_colors(&client, library, account, &mut hidden, &mut report);
     note(&mut report, "Cores", result)?;
+    let result = sync_collections(&client, library, account, &mut hidden, &mut report);
+    note(&mut report, "Coleções", result)?;
 
     // Files of books no longer on Drive.
     for (sha, id) in hidden_books {
@@ -784,6 +788,36 @@ fn sync_colors(client: &Client, library: &Library, account: &str, hidden: &mut H
             put(client, library, account, hidden, "colors", &mine)?;
             data::colors_sent(library, &mine)?;
         }
+    }
+    Ok(())
+}
+
+/// The collections: joined with the ones from other devices, then sent back
+/// when this device has something Drive does not.
+fn sync_collections(client: &Client, library: &Library, account: &str, hidden: &mut Hidden, report: &mut SyncReport) -> Result<()> {
+    let (mine, dirty) = data::local_collections(library)?;
+    let remote = hidden.get("collections").cloned();
+    let step = data::step(!mine.is_empty(), dirty, remote.as_ref().map(|(_, v)| v.as_deref()), known(library, account, "collections")?.as_deref());
+    let send = step == data::Step::Send;
+    if step == data::Step::Fetch {
+        let (id, version) = remote.unwrap_or_default();
+        let theirs: data::CollectionsData = client.fetch(&id)?;
+        if data::apply_collections(library, &theirs)? {
+            report.collections = true;
+        }
+        remember(library, account, "collections", &id, version.as_deref())?;
+        // What is here and not in their copy goes back to Drive.
+        let (joined, _) = data::local_collections(library)?;
+        let out = data::outgoing_collections(&joined, &theirs);
+        if out != theirs {
+            put(client, library, account, hidden, "collections", &out)?;
+        }
+        data::collections_sent(library, &joined)?;
+        return Ok(());
+    }
+    if send {
+        put(client, library, account, hidden, "collections", &mine)?;
+        data::collections_sent(library, &mine)?;
     }
     Ok(())
 }
@@ -927,7 +961,8 @@ pub fn drive_pending(library: State<Library>) -> Result<bool> {
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM cloud) AND (
                 EXISTS(SELECT 1 FROM drive_trash) OR EXISTS(SELECT 1 FROM books WHERE drive_meta_dirty=1 OR items_dirty=1)
-                OR EXISTS(SELECT 1 FROM book_state WHERE dirty=1) OR EXISTS(SELECT 1 FROM preferences WHERE colors_dirty=1))",
+                OR EXISTS(SELECT 1 FROM book_state WHERE dirty=1) OR EXISTS(SELECT 1 FROM preferences WHERE colors_dirty=1)
+                OR EXISTS(SELECT 1 FROM collections_sync WHERE dirty=1))",
             [],
             |r| r.get(0),
         )

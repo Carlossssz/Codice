@@ -138,7 +138,13 @@ export default function Library({ books, importing, opening, status, onImport, o
   const [error, setError] = useState("");
   useEffect(() => { setDetails(loadLibrary().books ?? {}); }, [books]);
   const refreshCollections = async () => { if (isTauri()) setCollections(await listCollections()); };
-  useEffect(() => { void refreshCollections().catch(cause => setError(String(cause))); }, []);
+  useEffect(() => {
+    const load = () => void refreshCollections().catch(cause => setError(String(cause)));
+    load();
+    // Collections changed on another device and came with a sync.
+    window.addEventListener("codice-collections", load);
+    return () => window.removeEventListener("codice-collections", load);
+  }, []);
   const openCollection = section === "Coleções" ? collections.find(c => c.id === selected) : undefined;
   const collectionTiles = section === "Coleções" && !openCollection;
   const statusOf = (book: Book): ReadingStatus => details[book.id]?.status ??

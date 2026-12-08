@@ -118,6 +118,7 @@ function App() {
           const report = await syncDrive(current);
           lastSync.current = Date.now();
           if (report.reading) await loadBookStates();
+          if (report.collections) window.dispatchEvent(new Event("codice-collections"));
           await refresh();
           const offline = report.failed.length > 0 && report.failed.every(failure => offlineError.test(failure));
           if (offline) offlinePending.current = true;
