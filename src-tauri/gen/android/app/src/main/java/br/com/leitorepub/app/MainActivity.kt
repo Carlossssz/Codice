@@ -30,6 +30,7 @@ class MainActivity : TauriActivity() {
   private var readerWebView: WebView? = null
   // Replies reach the page through the channel it opened with "ready".
   private val google = GoogleAccount(this) { message -> runOnUiThread { channel?.postMessage(message) } }
+  private val bookFiles by lazy { BookFiles(this) { message -> channel?.postMessage(message) } }
   private val updater by lazy { AppUpdater(this) { message -> channel?.postMessage(message) } }
 
   // WebView consumes selection-handle touches before its documents receive pointer events.
@@ -170,10 +171,14 @@ class MainActivity : TauriActivity() {
         }
         "reader-selection-custom" -> { customTextSelection = true }
         "reader-selection-default" -> { customTextSelection = false }
+        // Back on the library's main page: the app goes to the background, as
+        // Android does when nothing handles back.
+        "app-background" -> { moveTaskToBack(true) }
         else -> {
           val request = message.data?.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() }
           if (request?.optString("kind") == "google") { channel = reply; google.handle(request) }
           if (request?.optString("kind") == "update") { channel = reply; updater.handle(request) }
+          if (request?.optString("kind") == "book-file") { channel = reply; bookFiles.handle(request) }
         }
       }
     }

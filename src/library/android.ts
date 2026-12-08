@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core'
 import { receiveUpdate } from './updates'
 
 interface WidgetPort {
@@ -54,6 +55,10 @@ export function listenForAndroidRead(open: (request: ReadRequest) => void) {
       return
     }
     if (request?.kind === 'update') { receiveUpdate(request); return }
+    if (request?.kind === 'book-file' && Number.isSafeInteger(request.request)) {
+      bookFileReplies.dispatchEvent(new CustomEvent('reply', { detail: request }))
+      return
+    }
     if (request?.kind === 'google' && Number.isSafeInteger(request.request)) {
       googleReplies.dispatchEvent(new CustomEvent('reply', { detail: request }))
       return
@@ -75,7 +80,13 @@ export function listenForAndroidRead(open: (request: ReadRequest) => void) {
   return () => { port.onmessage = null }
 }
 
-export function refreshWidgets() { window.FolioWidget?.postMessage('refresh') }
+/** Updates the widgets: the app first copies the books and covers they show
+ * to plain files (widget_snapshot), since they must not open the database. */
+export function refreshWidgets() {
+  const port = window.FolioWidget
+  if (!port) return
+  invoke('widget_snapshot').catch(() => undefined).finally(() => port.postMessage('refresh'))
+}
 
 /** The look of the cover widgets on the home screen. */
 export type WidgetStyle = 'plain' | 'wood' | 'gold' | 'book'
@@ -94,10 +105,40 @@ export function setWidgetStyle(style: WidgetStyle) {
   window.FolioWidget?.postMessage('widget-' + style)
 }
 
+/** Sends the app to the background, like Android's back on a main screen. */
+export function sendAppToBackground() {
+  window.FolioWidget?.postMessage('app-background')
+}
+
 export function setReaderFullscreen(active: boolean) {
   window.FolioWidget?.postMessage(active ? 'reader-fullscreen' : 'reader-exit')
 }
 
 export function setNativeSelectionMenu(visible: boolean) {
   window.FolioWidget?.postMessage(visible ? 'reader-selection-default' : 'reader-selection-custom')
+}
+
+const bookFileReplies = new EventTarget()
+let bookFileRequest = 0
+export const bookFilesAvailable = () => !!window.FolioWidget
+
+/** Saves a downloaded book to Download/Códice, where the reader sees it, or
+ * opens Android's share sheet with it (BookFiles.kt). Resolves with a
+ * message for the reader, or empty once the share sheet is open. */
+export function bookFile(action: 'save' | 'share', id: string, title: string): Promise<string> {
+  const port = window.FolioWidget
+  if (!port) return Promise.reject(new Error('Só no aplicativo Android.'))
+  const request = ++bookFileRequest
+  return new Promise((resolve, reject) => {
+    const listener = (event: Event) => {
+      const reply = (event as CustomEvent).detail
+      if (reply.request !== request) return
+      bookFileReplies.removeEventListener('reply', listener)
+      if (reply.state === 'saved') resolve('Livro salvo em ' + (reply.where || 'Download') + '.')
+      else if (reply.state === 'shared') resolve('')
+      else reject(new Error(String(reply.message || 'Não foi possível usar o arquivo do livro.')))
+    }
+    bookFileReplies.addEventListener('reply', listener)
+    port.postMessage(JSON.stringify({ kind: 'book-file', request, action, id, title }))
+  })
 }

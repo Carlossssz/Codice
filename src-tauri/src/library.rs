@@ -31,6 +31,17 @@ pub struct BookState {
     pub id: String,
     pub status: Option<String>,
     pub progress: Option<i64>,
+    /// When it was marked as read (milliseconds), while it is.
+    #[serde(default, rename = "finishedAt")]
+    pub finished_at: Option<i64>,
+}
+
+/// Read: marked so, or at 100% with no status chosen (as the library shows it).
+pub(crate) fn is_finished(status: Option<&str>, progress: Option<i64>) -> bool {
+    match status {
+        Some(status) => status == "Lidos",
+        None => progress == Some(100),
+    }
 }
 
 pub(crate) fn check_state(status: Option<&str>, progress: Option<i64>) -> Result<()> {
@@ -119,6 +130,63 @@ pub struct Library {
     db: Mutex<Connection>,
     books: PathBuf,
     stage: PathBuf,
+    /** What the Android widgets show, as plain files (widget_snapshot). */
+    widgets: PathBuf,
+}
+
+/** Checks the library database and, if it is damaged, replaces it with a
+ * copy of what can still be read; the damaged file is kept beside it. With
+ * nothing readable, a new database starts and Google Drive refills it. */
+fn recover_if_damaged(path: &Path) -> Result<()> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    let healthy = Connection::open(path)
+        .and_then(|db| db.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)))
+        .map(|answer| answer == "ok")
+        .unwrap_or(false);
+    if healthy {
+        return Ok(());
+    }
+    let sibling = |suffix: &str| path.with_file_name(format!("library{suffix}"));
+    let recovered = sibling(".recovered.sqlite3");
+    let _ = fs::remove_file(&recovered);
+    let copied = Connection::open(path)
+        .and_then(|db| db.execute("VACUUM INTO ?1", [recovered.to_string_lossy()]))
+        .is_ok()
+        && Connection::open(&recovered)
+            .and_then(|db| db.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)))
+            .is_ok_and(|answer| answer == "ok");
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|t| t.as_secs())
+        .unwrap_or(0);
+    let kept = sibling(&format!(".damaged-{stamp}.sqlite3"));
+    fs::rename(path, &kept).map_err(err)?;
+    for suffix in ["-wal", "-shm"] {
+        let extra = path.with_file_name(format!("library.sqlite3{suffix}"));
+        if extra.exists() {
+            let _ = fs::rename(&extra, kept.with_file_name(format!("{}{suffix}", kept.file_name().unwrap().to_string_lossy())));
+        }
+    }
+    if copied {
+        fs::rename(&recovered, path).map_err(err)?;
+    } else {
+        let _ = fs::remove_file(&recovered);
+    }
+    eprintln!("library: banco danificado guardado em {}; {}", kept.display(),
+        if copied { "dados legíveis recuperados" } else { "banco novo" });
+    Ok(())
+}
+
+/** Writes `text` to `path` through a temporary file, so a reader never sees
+ * half of it. */
+fn write_whole(path: &Path, text: &[u8]) -> Result<()> {
+    let folder = path.parent().ok_or("caminho sem pasta")?;
+    let mut file = NamedTempFile::new_in(folder).map_err(err)?;
+    file.write_all(text).map_err(err)?;
+    file.persist(path).map_err(err)?;
+    Ok(())
 }
 
 impl Library {
@@ -141,6 +209,7 @@ impl Library {
                 fs::remove_file(item.path()).map_err(err)?;
             }
         }
+        recover_if_damaged(&root.join("library.sqlite3"))?;
         let mut db = Connection::open(root.join("library.sqlite3")).map_err(err)?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")
             .map_err(err)?;
@@ -157,6 +226,7 @@ impl Library {
             include_str!("../migrations/007_drive.sql"),
             include_str!("../migrations/008_drive_versions.sql"),
             include_str!("../migrations/009_drive_reading.sql"),
+            include_str!("../migrations/010_finished_at.sql"),
         ];
         if version as usize > migrations.len() {
             return Err("Esta biblioteca requer uma versão mais recente do leitor.".into());
@@ -200,7 +270,47 @@ impl Library {
             db: Mutex::new(db),
             books,
             stage,
+            widgets: root.join("widgets"),
         })
+    }
+    /** Copies what the Android widgets need (books in the library's order,
+     * with progress, and their covers) into plain files. The widgets must not
+     * open the database: Android's own SQLite and this one, in one process,
+     * do not see each other's file locks, which corrupts the database. */
+    pub fn widget_snapshot(&self) -> Result<()> {
+        let rows: Vec<(String, String, String, i64, Option<String>)> = {
+            let db = self.db()?;
+            let mut query = db
+                .prepare("SELECT b.id,b.title,b.author,COALESCE(s.progress,0),b.cover FROM books b
+                    LEFT JOIN book_state s ON s.book_id=b.id ORDER BY b.activity_order DESC,b.rowid DESC")
+                .map_err(err)?;
+            let rows = query
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, Option<i64>>(3)?.unwrap_or(0), r.get(4)?)))
+                .map_err(err)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?
+        };
+        let covers = self.widgets.join("covers");
+        fs::create_dir_all(&covers).map_err(err)?;
+        let mut kept = std::collections::HashSet::new();
+        let mut list = Vec::new();
+        for (id, title, author, progress, cover) in rows {
+            if let Some(cover) = &cover {
+                let file = covers.join(format!("{id}.txt"));
+                if fs::read(&file).ok().as_deref() != Some(cover.as_bytes()) {
+                    write_whole(&file, cover.as_bytes())?;
+                }
+                kept.insert(format!("{id}.txt"));
+            }
+            list.push(serde_json::json!({
+                "id": id, "title": title, "author": author, "progress": progress, "cover": cover.is_some()
+            }));
+        }
+        for item in fs::read_dir(&covers).map_err(err)?.flatten() {
+            if !kept.contains(&item.file_name().to_string_lossy().to_string()) {
+                let _ = fs::remove_file(item.path());
+            }
+        }
+        write_whole(&self.widgets.join("books.json"), serde_json::Value::Array(list).to_string().as_bytes())
     }
     pub(crate) fn db(&self) -> Result<MutexGuard<'_, Connection>> {
         self.db
@@ -433,13 +543,27 @@ impl Library {
     /// A change of status or percentage made on this device.
     pub fn set_state(&self, id: &str, status: Option<&str>, progress: Option<i64>) -> Result<()> {
         check_state(status, progress)?;
-        self.db()?
-            .execute(
-                "INSERT INTO book_state(book_id,status,progress,updated_at,dirty) SELECT ?1,?2,?3,?4,1 WHERE EXISTS(SELECT 1 FROM books WHERE id=?1)
-                 ON CONFLICT(book_id) DO UPDATE SET status=COALESCE(?2,status), progress=COALESCE(?3,progress), updated_at=?4, dirty=1",
-                params![id, status, progress, now_ms()],
-            )
-            .map_err(err)?;
+        let db = self.db()?;
+        let (old_status, old_progress, old_finished) = db
+            .query_row("SELECT status,progress,finished_at FROM book_state WHERE book_id=?1", [id], |r| {
+                Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?))
+            })
+            .optional()
+            .map_err(err)?
+            .unwrap_or((None, None, None));
+        let now = now_ms();
+        // The date it was finished stays while it stays read.
+        let finished_at = if is_finished(status.or(old_status.as_deref()), progress.or(old_progress)) {
+            Some(old_finished.filter(|_| is_finished(old_status.as_deref(), old_progress)).unwrap_or(now))
+        } else {
+            None
+        };
+        db.execute(
+            "INSERT INTO book_state(book_id,status,progress,updated_at,dirty,finished_at) SELECT ?1,?2,?3,?4,1,?5 WHERE EXISTS(SELECT 1 FROM books WHERE id=?1)
+             ON CONFLICT(book_id) DO UPDATE SET status=COALESCE(?2,status), progress=COALESCE(?3,progress), updated_at=?4, dirty=1, finished_at=?5",
+            params![id, status, progress, now, finished_at],
+        )
+        .map_err(err)?;
         Ok(())
     }
     /// States the page had before they were kept here; they count as old, so
@@ -450,9 +574,11 @@ impl Library {
         for state in states {
             check_state(state.status.as_deref(), state.progress)?;
             tx.execute(
-                "INSERT OR IGNORE INTO book_state(book_id,status,progress,updated_at,dirty)
-                 SELECT ?1,?2,?3,COALESCE((SELECT updated_at*1000 FROM positions WHERE book_id=?1),1),1 WHERE EXISTS(SELECT 1 FROM books WHERE id=?1)",
-                params![state.id, state.status, state.progress],
+                "INSERT OR IGNORE INTO book_state(book_id,status,progress,updated_at,dirty,finished_at)
+                 SELECT ?1,?2,?3,COALESCE((SELECT updated_at*1000 FROM positions WHERE book_id=?1),1),1,
+                        CASE WHEN ?5 THEN COALESCE(?4,(SELECT updated_at*1000 FROM positions WHERE book_id=?1),1) END
+                 WHERE EXISTS(SELECT 1 FROM books WHERE id=?1)",
+                params![state.id, state.status, state.progress, state.finished_at, is_finished(state.status.as_deref(), state.progress)],
             )
             .map_err(err)?;
         }
@@ -460,9 +586,9 @@ impl Library {
     }
     pub fn states(&self) -> Result<Vec<BookState>> {
         let db = self.db()?;
-        let mut query = db.prepare("SELECT book_id,status,progress FROM book_state").map_err(err)?;
+        let mut query = db.prepare("SELECT book_id,status,progress,finished_at FROM book_state").map_err(err)?;
         let rows = query
-            .query_map([], |r| Ok(BookState { id: r.get(0)?, status: r.get(1)?, progress: r.get(2)? }))
+            .query_map([], |r| Ok(BookState { id: r.get(0)?, status: r.get(1)?, progress: r.get(2)?, finished_at: r.get(3)? }))
             .map_err(err)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }

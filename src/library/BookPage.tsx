@@ -1,0 +1,169 @@
+import { useMemo, useState } from "react";
+import type { Book } from "./catalog";
+import { Icon } from "./Icon";
+import { createCollection, NameDialog, setMembership, type Collection } from "./Collections";
+import type { ReadingStatus } from "./libraryState";
+import { bookFile, bookFilesAvailable } from "./android";
+
+const statuses: { value: ReadingStatus; label: string }[] = [
+  { value: "Para ler", label: "Para ler" }, { value: "Em leitura", label: "Lendo" }, { value: "Lidos", label: "Lido" },
+];
+
+/** The text of a description that may come as HTML from the EPUB. */
+function plain(text: string) {
+  if (!/[<&]/.test(text)) return text.trim();
+  return (new DOMParser().parseFromString(text, "text/html").body.textContent ?? "").trim();
+}
+
+interface Props {
+  book: Book;
+  favorite: boolean;
+  status: ReadingStatus;
+  progress: number | undefined;
+  collections: Collection[];
+  refreshCollections: () => Promise<void>;
+  onClose: () => void;
+  onRead: () => void;
+  onFavorite: () => void;
+  onStatus: (status: ReadingStatus) => void;
+  onEdit: () => void;
+  onNotice: (text: string) => void;
+  onRemoveDownload: () => Promise<void>;
+  onDelete: () => Promise<void>;
+}
+
+/** What opens from a book's ⋮: the cover large, its reading state, the
+ * collections it is in and everything that can be done with it. */
+export function BookPage({ book, favorite, status, progress, collections, refreshCollections, onClose, onRead, onFavorite,
+  onStatus, onEdit, onNotice, onRemoveDownload, onDelete }: Props) {
+  const [confirm, setConfirm] = useState<"" | "delete" | "remove">("");
+  const [creating, setCreating] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [moreText, setMoreText] = useState(false);
+  const description = useMemo(() => plain(book.description ?? ""), [book.description]);
+  const read = status === "Lidos";
+  const readLabel = !book.downloaded ? "Baixar do Google Drive" : read ? "Ler de novo" : book.cfi ? "Continuar leitura" : "Começar a ler";
+  const fail = (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause));
+
+  async function toggle(collection: Collection) {
+    setError("");
+    try { await setMembership(collection.id, book.id, !collection.books.includes(book.id)); await refreshCollections(); }
+    catch (cause) { fail(cause); }
+  }
+  async function confirmed() {
+    setBusy(true); setError("");
+    try { await (confirm === "delete" ? onDelete() : onRemoveDownload()); setConfirm(""); onClose(); }
+    catch (cause) { fail(cause); }
+    finally { setBusy(false); }
+  }
+
+  return <dialog className="book-page" aria-label={book.title}
+    ref={el => { if (el && !el.open) el.showModal(); }}
+    onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
+    {book.cover && <div className="book-page-glow" style={{ backgroundImage: `url("${book.cover}")` }} aria-hidden="true"/>}
+    <header className="book-page-bar">
+      <button className="icon-button" aria-label="Voltar" onClick={onClose}><Icon name="back"/></button>
+      <button className="icon-button book-page-favorite" aria-label="Favorito" aria-pressed={favorite} onClick={onFavorite}><Icon name="heart"/></button>
+    </header>
+    <div className="book-page-body">
+      <section className="book-page-hero">
+        <div className="book-page-cover">
+          {book.cover ? <img alt="" src={book.cover}/> : <span className="placeholder" aria-hidden="true">{book.title.slice(0, 1)}</span>}
+          {read && <span className="book-read" aria-hidden="true"><span>Lido</span></span>}
+        </div>
+        <h2>{book.title}</h2>
+        <p className="book-page-author">{book.author || "Autoria desconhecida"}</p>
+        {book.publisher && <p className="book-page-publisher">{book.publisher}</p>}
+        {read ? <p className="book-page-progress book-finished"><Icon name="check"/>Lido</p> :
+          progress != null && <div className="book-page-progress">
+            <progress value={progress} max={100} aria-label="Progresso"/><span>{progress}% lido</span>
+          </div>}
+        <button className="book-page-read" onClick={() => { onClose(); onRead(); }}>
+          <Icon name={book.downloaded ? "openBook" : "cloudDown"}/>{readLabel}
+        </button>
+      </section>
+
+      <section className="book-page-section" aria-labelledby="book-page-status">
+        <h3 id="book-page-status">Status de leitura</h3>
+        <div className="book-page-status" role="radiogroup" aria-labelledby="book-page-status">
+          {statuses.map(({ value, label }) => <button key={value} role="radio" aria-checked={status === value}
+            onClick={() => onStatus(value)}>{label}</button>)}
+        </div>
+      </section>
+
+      <section className="book-page-section" aria-labelledby="book-page-collections">
+        <h3 id="book-page-collections">Coleções</h3>
+        <div className="book-page-chips">
+          {collections.map(collection => {
+            const included = collection.books.includes(book.id);
+            return <button key={collection.id} role="checkbox" aria-checked={included} onClick={() => void toggle(collection)}>
+              {included && <Icon name="tick"/>}{collection.name}
+            </button>;
+          })}
+          <button className="book-page-chip-new" onClick={() => setCreating(true)}><Icon name="plus"/>Nova coleção</button>
+        </div>
+        {!collections.length && <p className="book-page-hint">Crie uma coleção para juntar este livro a outros.</p>}
+      </section>
+
+      {description && <section className="book-page-section" aria-labelledby="book-page-about">
+        <h3 id="book-page-about">Sinopse</h3>
+        <p className="book-page-description" data-open={moreText || undefined}>{description}</p>
+        {description.length > 280 && <button className="book-page-more" onClick={() => setMoreText(!moreText)}>
+          {moreText ? "Mostrar menos" : "Mostrar mais"}</button>}
+      </section>}
+
+      <section className="book-page-section">
+        <div className="settings-card book-page-actions">
+          <button className="settings-link" onClick={() => { onClose(); onEdit(); }}>
+            <span className="settings-icon"><Icon name="pencil"/></span>
+            <span className="settings-label">Editar detalhes<small>Título, autoria e capa</small></span>
+            <Icon name="forward"/>
+          </button>
+          {book.downloaded && bookFilesAvailable() && <>
+            <button className="settings-link" onClick={() =>
+              bookFile("save", book.id, book.title).then(onNotice, cause => onNotice(cause instanceof Error ? cause.message : String(cause)))}>
+              <span className="settings-icon"><Icon name="save"/></span>
+              <span className="settings-label">Salvar nos arquivos<small>Uma cópia do EPUB em Download/Códice</small></span>
+            </button>
+            <button className="settings-link" onClick={() =>
+              bookFile("share", book.id, book.title).catch(cause => onNotice(cause instanceof Error ? cause.message : String(cause)))}>
+              <span className="settings-icon"><Icon name="share"/></span>
+              <span className="settings-label">Compartilhar<small>Enviar o EPUB para outro app</small></span>
+            </button>
+          </>}
+          {book.downloaded && book.onDrive && <button className="settings-link" onClick={() => { setError(""); setConfirm("remove"); }}>
+            <span className="settings-icon"><Icon name="cloudOff"/></span>
+            <span className="settings-label">Remover download<small>Libera espaço; o livro continua no Google Drive</small></span>
+          </button>}
+          <button className="settings-link settings-danger" onClick={() => { setError(""); setConfirm("delete"); }}>
+            <span className="settings-icon"><Icon name="trash"/></span>
+            <span className="settings-label">Excluir livro<small>Tira o livro da biblioteca{book.onDrive ? " e do Google Drive" : ""}</small></span>
+          </button>
+        </div>
+        {error && !confirm && <p role="alert">{error}</p>}
+      </section>
+    </div>
+
+    {creating && <NameDialog title="Nova coleção" action="Criar e adicionar" onClose={() => setCreating(false)}
+      onSave={async name => { const id = await createCollection(name); await setMembership(id, book.id, true); await refreshCollections(); }}/>}
+
+    {confirm && <dialog className="book-sheet book-actions" aria-label={confirm === "delete" ? "Excluir livro" : "Remover download"}
+      ref={el => { if (el && !el.open) el.showModal(); }}
+      onCancel={e => { e.preventDefault(); if (!busy) setConfirm(""); }}
+      onClick={e => { if (!busy && e.target === e.currentTarget) setConfirm(""); }}>
+      <div className="sheet-content">
+        <header className="sheet-header"><h2>{confirm === "delete" ? "Excluir livro?" : "Remover download?"}</h2></header>
+        <p className="sheet-text">{confirm === "delete"
+          ? `“${book.title}” será removido da biblioteca junto com o progresso, marcadores e citações${book.onDrive ? ", e o arquivo vai para a lixeira do Google Drive" : ""}.`
+          : `O arquivo de “${book.title}” sai deste aparelho e continua no Google Drive. O progresso, os marcadores e as citações ficam salvos; para ler de novo, toque no livro para baixá-lo.`}</p>
+        {error && <p role="alert">{error}</p>}
+        <div className="collection-buttons">
+          <button disabled={busy} onClick={() => { setConfirm(""); setError(""); }}>Cancelar</button>
+          <button className={confirm === "delete" ? "collection-danger" : "collection-primary"} disabled={busy} onClick={() => void confirmed()}>
+            {confirm === "delete" ? "Excluir livro" : "Remover download"}</button>
+        </div>
+      </div>
+    </dialog>}
+  </dialog>;
+}

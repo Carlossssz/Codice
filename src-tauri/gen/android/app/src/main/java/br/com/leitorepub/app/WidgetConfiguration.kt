@@ -14,7 +14,12 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -45,6 +50,12 @@ class WidgetConfiguration : Activity() {
     private lateinit var modes: LinearLayout
     private lateinit var cancel: TextView
     private var choices: List<CoverWidgets.Choice> = emptyList()
+    /** The words typed in the search, without accents or case. */
+    private var query = ""
+    /** Draws the four looks' previews again, after a change to the options. */
+    private var drawPreviews: () -> Unit = {}
+    private lateinit var scroller: ScrollView
+    private lateinit var searchBox: View
     private val thumbnails = HashMap<String, Bitmap>()
     private val waiting = HashMap<String, MutableList<ImageView>>()
     private var contentWidth = 0
@@ -81,7 +92,8 @@ class WidgetConfiguration : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(8), dp(18), dp(16))
         }
-        page.addView(ScrollView(this).apply { addView(column); isVerticalScrollBarEnabled = false }, LinearLayout.LayoutParams(-1, 0, 1f))
+        scroller = ScrollView(this).apply { addView(column); isVerticalScrollBarEnabled = false }
+        page.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
 
         // How the widget looks: turned, flipped and, in the "book" look, the
         // spine's colors. Turning and flipping apply at once to a widget that
@@ -115,12 +127,22 @@ class WidgetConfiguration : Activity() {
             LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18) })
         val models = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
         looks.addView(models, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        // The options of the look chosen: the spine's colors ("book"), the
+        // ribbon's color and the corners ("gold"), the corners ("plain").
         val spineBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         looks.addView(spineBox, LinearLayout.LayoutParams(-1, -2))
+        val changedLook = { redraw(); drawPreviews() }
         val showSpine = {
             spineBox.removeAllViews()
             val bookId = current
-            if (bookId != null && CoverWidgets.style(this, widget) == "book") spineColors(spineBox, bookId, redraw)
+            when (CoverWidgets.style(this, widget)) {
+                "book" -> if (bookId != null) spineColors(spineBox, bookId, changedLook)
+                "gold" -> {
+                    if (bookId != null) ribbonColors(spineBox, bookId, changedLook)
+                    corners(spineBox, "gold", changedLook)
+                }
+                "plain" -> corners(spineBox, "plain", changedLook)
+            }
         }
         showModels(models) {
             showSpine()
@@ -152,7 +174,9 @@ class WidgetConfiguration : Activity() {
             }, LinearLayout.LayoutParams(dp(36), dp(32)))
         }
         bar.addView(modes, LinearLayout.LayoutParams(-2, dp(38)))
-        column.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28); bottomMargin = dp(14) })
+        column.addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28); bottomMargin = dp(12) })
+        searchBox = searchField()
+        column.addView(searchBox, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(16) })
         books = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         column.addView(books, LinearLayout.LayoutParams(-1, -2))
         showOrder()
@@ -176,7 +200,9 @@ class WidgetConfiguration : Activity() {
         }
         ViewCompat.setOnApplyWindowInsetsListener(page) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            // The keyboard, while searching, takes the bottom of the page.
+            val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            view.setPadding(safe.left, safe.top, safe.right, maxOf(safe.bottom, keyboard))
             contentWidth = resources.displayMetrics.widthPixels - safe.left - safe.right - dp(36)
             insets
         }
@@ -233,14 +259,15 @@ class WidgetConfiguration : Activity() {
         }
         mark()
         val book = current
-        CoverWidgets.worker.execute {
+        drawPreviews = { CoverWidgets.worker.execute {
             try {
                 val id = book ?: CoverWidgets.choices(this).firstOrNull()?.id ?: return@execute
                 val cover = CoverWidgets.cover(this, id) ?: return@execute
                 val title = CoverWidgets.choices(this).firstOrNull { it.id == id }?.title ?: ""
                 val size = maxOf(1, cell - dp(12))
                 val drawn = CoverWidgets.styles.map { style ->
-                    style to CoverWidgets.preview(cover, style, size, title, CoverWidgets.spineColor(this, id), CoverWidgets.spineText(this, id))
+                    style to CoverWidgets.preview(cover, style, size, title, CoverWidgets.spineColor(this, id), CoverWidgets.spineText(this, id),
+                        CoverWidgets.rounded(this, widget, style), CoverWidgets.ribbonColor(this, id))
                 }
                 cover.recycle()
                 runOnUiThread {
@@ -249,6 +276,67 @@ class WidgetConfiguration : Activity() {
                 }
             } catch (e: Exception) {
                 Log.e("FolioWidget", "Falha ao desenhar as prévias", e)
+            }
+        } }
+        drawPreviews()
+    }
+
+    // ---- The ribbon and the corners --------------------------------------------
+
+    private fun ribbonColors(into: LinearLayout, book: String, changed: () -> Unit) {
+        val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        into.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+        CoverWidgets.worker.execute {
+            val cover = try { CoverWidgets.cover(this, book) } catch (e: Exception) { null }
+            val fromCover = cover?.let { CoverWidgets.coverColors(it) }.orEmpty().take(1)
+            cover?.recycle()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                // Five at a glance: one's own, gold (the default) and three presets.
+                val presets = (fromCover + listOf(0xFFF3EDE2, 0xFF1B1A19, 0xFF8E1F2C).map { it.toInt() }).take(3)
+                val show = colorRow(row, getString(R.string.widget_ribbon), getString(R.string.widget_ribbon_auto),
+                    presets, { CoverWidgets.GOLD }, { CoverWidgets.ribbonColor(this, book) }, autoMark = null) {
+                    CoverWidgets.setRibbonColor(this, book, it)
+                    changed()
+                }
+                show()
+            }
+        }
+    }
+
+    /** Rounded or square corners, for this widget in this look. */
+    private fun corners(into: LinearLayout, style: String, changed: () -> Unit) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(text(getString(R.string.widget_corners), 14, muted).apply { setPadding(dp(2), 0, 0, 0) })
+        val choices = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
+        box.addView(choices, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        val options = listOf(true to R.string.widget_corners_round, false to R.string.widget_corners_square)
+        val views = options.map { (round, label) ->
+            text(getString(label), 14, ink).apply {
+                gravity = Gravity.CENTER
+                isFocusable = true
+                setOnClickListener {
+                    if (CoverWidgets.rounded(this@WidgetConfiguration, widget, style) == round) return@setOnClickListener
+                    CoverWidgets.setRounded(this@WidgetConfiguration, widget, style, round)
+                    mark(choices, style)
+                    changed()
+                }
+            }
+        }
+        views.forEachIndexed { i, view ->
+            choices.addView(view, LinearLayout.LayoutParams(0, dp(44), 1f).apply { if (i > 0) marginStart = dp(8) })
+        }
+        mark(choices, style)
+        into.addView(box, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+    }
+
+    private fun mark(choices: LinearLayout, style: String) {
+        val round = CoverWidgets.rounded(this, widget, style)
+        for (i in 0 until choices.childCount) {
+            val on = (i == 0) == round
+            (choices.getChildAt(i) as TextView).apply {
+                setTextColor(if (on) gold else ink)
+                background = rounded(if (on) Color.rgb(53, 41, 29) else card, dp(22).toFloat(), if (on) gold else line, if (on) dp(2) else dp(1))
             }
         }
     }
@@ -292,7 +380,7 @@ class WidgetConfiguration : Activity() {
      * (the one chosen, or a rainbow with "+"), then automatic ("A") and three
      * presets. Returns a function that draws the row again. */
     private fun colorRow(row: LinearLayout, label: String, autoLabel: String, presets: List<Int>,
-                         auto: () -> Int, chosen: () -> Int?, choose: (Int?) -> Unit): () -> Unit {
+                         auto: () -> Int, chosen: () -> Int?, autoMark: String? = "A", choose: (Int?) -> Unit): () -> Unit {
         lateinit var show: () -> Unit
         show = {
             row.removeAllViews()
@@ -328,7 +416,7 @@ class WidgetConfiguration : Activity() {
             }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(12) })
             (listOf<Int?>(null) + presets).forEach { color ->
                 val fill = color ?: auto()
-                swatches.addView(swatch(fill, color == picked, if (color == null) "A" else null, if (color == null) autoLabel else null) {
+                swatches.addView(swatch(fill, color == picked, if (color == null) autoMark else null, if (color == null) autoLabel else null) {
                     choose(color)
                     show()
                 }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(12) })
@@ -349,7 +437,9 @@ class WidgetConfiguration : Activity() {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(fill)
-            if (selected) setStroke(dp(3), gold) else setStroke(dp(1), 0x40FFFFFF)
+            // The gold ring of the chosen one turns light on a golden swatch.
+            val golden = Math.abs(Color.red(fill) - Color.red(gold)) + Math.abs(Color.green(fill) - Color.green(gold)) + Math.abs(Color.blue(fill) - Color.blue(gold)) < 90
+            if (selected) setStroke(dp(3), if (golden) ink else gold) else setStroke(dp(1), 0x40FFFFFF)
         }
         isFocusable = true
         setOnClickListener { action() }
@@ -382,11 +472,64 @@ class WidgetConfiguration : Activity() {
         }
     }
 
+    private fun plain(text: String) = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "").lowercase()
+
+    /** The search over titles and authors: every word typed must appear. */
+    private fun searchField(): View {
+        val field = EditText(this).apply {
+            hint = getString(R.string.widget_search)
+            setHintTextColor(muted)
+            setTextColor(ink)
+            textSize = 15f
+            isSingleLine = true
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            background = rounded(card, dp(24).toFloat(), line)
+            setPadding(dp(46), 0, dp(16), 0)
+            // Typing, the search goes to the top so the books found show below it.
+            setOnFocusChangeListener { _, focused ->
+                if (focused) scroller.postDelayed({ scroller.smoothScrollTo(0, searchBox.top - dp(8)) }, 300)
+            }
+            setOnEditorActionListener { view, _, _ ->
+                (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(view.windowToken, 0)
+                view.clearFocus()
+                true
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val next = plain(s?.toString()?.trim() ?: "")
+                    if (next == query) return
+                    query = next
+                    // Room below the search, so it can stay at the top with few books.
+                    books.minimumHeight = if (query.isEmpty()) 0 else scroller.height
+                    showBooks()
+                    scroller.post { scroller.scrollTo(0, searchBox.top - dp(8)) }
+                }
+            })
+        }
+        return FrameLayout(this).apply {
+            addView(field, FrameLayout.LayoutParams(-1, -1))
+            addView(SearchIcon(this@WidgetConfiguration), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(16) })
+        }
+    }
+
     private fun showBooks() {
         books.removeAllViews()
         waiting.clear()
         if (choices.isEmpty()) {
             books.addView(text(getString(R.string.widget_empty), 15, muted))
+            return
+        }
+        val words = query.split(' ').filter { it.isNotEmpty() }
+        val choices = if (words.isEmpty()) choices else choices.filter { book ->
+            val text = plain(book.title + " " + book.author)
+            words.all { text.contains(it) }
+        }
+        if (choices.isEmpty()) {
+            books.addView(text(getString(R.string.widget_no_match), 15, muted).apply { setPadding(dp(2), dp(4), 0, dp(4)) })
             return
         }
         val mode = CoverWidgets.chooserMode(this)
@@ -623,5 +766,20 @@ class WidgetConfiguration : Activity() {
                 }
             }
         }
+    }
+}
+
+/** The magnifier at the start of the search field. */
+private class SearchIcon(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = Color.rgb(229, 182, 110)
+    }
+    override fun onDraw(canvas: Canvas) {
+        val u = width / 24f
+        paint.strokeWidth = 2f * u
+        canvas.drawCircle(10.5f * u, 10.5f * u, 6.5f * u, paint)
+        canvas.drawLine(15.5f * u, 15.5f * u, 20.5f * u, 20.5f * u, paint)
     }
 }

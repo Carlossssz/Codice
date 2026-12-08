@@ -28,6 +28,7 @@ export async function loadPreferences(): Promise<Preferences> {
   if (['original', 'left', 'center', 'right', 'justify'].includes(raw.alignment)) prefs.alignment = raw.alignment
   if (['none', 'always'].includes(raw.spread)) prefs.spread = raw.spread
   if (typeof raw.margins === 'boolean') prefs.margins = raw.margins
+  if (typeof raw.hyphenation === 'boolean') prefs.hyphenation = raw.hyphenation
   if (Array.isArray(raw.colorPresets)) {
     prefs.colorPresets = raw.colorPresets.flatMap((value: unknown) => {
       if (!value || typeof value !== 'object') return []

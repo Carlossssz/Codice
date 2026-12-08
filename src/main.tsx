@@ -158,6 +158,8 @@ function App() {
     if (!isTauri()) return;
     cloudAccount().then(async saved => {
       await seedBookStates().catch(() => undefined);
+      // The dates books were finished, which the database keeps.
+      await loadBookStates().then(refresh).catch(() => undefined);
       changeAccount(saved);
       if (saved) void sync(true);
       else if (googleAvailable() && !welcomeSeen()) setWelcome(true);
@@ -437,6 +439,8 @@ function App() {
           onConnect={connectAccount}
           onDisconnect={disconnectAccount}
           onReturnToReader={readerSettings ? () => setReaderSettings(false) : undefined}
+          handlesBack={!opened && !openingBook}
+          onNotice={flash}
         />
       </div>
       {opened && (

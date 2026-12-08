@@ -73,6 +73,13 @@ pub struct Layout {
     pub columns: u32,
     pub margin_x: u32,
     pub margin_y: u32,
+    /// Break words at line ends (hyphenation) when the text is justified.
+    #[serde(default = "yes")]
+    pub hyphenation: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn rgb(hex: &str) -> Result<u32> {
@@ -118,9 +125,13 @@ impl Layout {
             (CRE_INTERLINE, self.interline.to_string()),
             (CRE_FONT_FACE_MAIN, face.to_string()),
             (CRE_TEXT_ALIGN, align.to_string()),
-            (CRE_HYPHENATION, flag(justified)),
+            (CRE_HYPHENATION, flag(justified && self.hyphenation)),
             (CRE_FLOATING_PUNCTUATION, flag(justified)),
-            (CRE_EMBEDDED_STYLES, flag(original)),
+            // The book's styles come through ReadEra's filtered classes
+            // (ERA_EMBEDDED_STYLES); CoolReader's full CSS pass made opening
+            // a book 5 to 9 times slower (Duna: 7 s against 1.3 s) for nearly
+            // the same pages.
+            (CRE_EMBEDDED_STYLES, "0".into()),
             (CRE_EMBEDDED_FONTS, "1".into()),
             (ERA_EMBEDDED_STYLES, if original { "4" } else { "2" }.into()),
             (ERA_INDENT_MARGIN_OVERRIDE, "0".into()),
@@ -649,7 +660,7 @@ mod tests {
         let era = Era::with_paths(program.into(), root.path().join("scratch"), root.path().join("data"));
         let mut layout = Layout {
             width: 720, height: 1280, font_size: 38, interline: 130, family: "Georgia, serif".into(),
-            ink: "#342e26".into(), paper: "#f6f0e5".into(), align: "original".into(), columns: 1, margin_x: 0, margin_y: 0,
+            ink: "#342e26".into(), paper: "#f6f0e5".into(), align: "original".into(), columns: 1, margin_x: 0, margin_y: 0, hyphenation: true,
         };
         let mut session = era.start("b", Path::new(&book), &layout).unwrap();
         assert!(session.pages > 3);

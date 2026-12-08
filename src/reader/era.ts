@@ -8,6 +8,7 @@ import type { Preferences } from './engine'
 export type Layout = {
   width: number; height: number; fontSize: number; interline: number; family: string
   ink: string; paper: string; align: Preferences['alignment']; columns: number; marginX: number; marginY: number
+  hyphenation: boolean
 }
 
 /** Line heights the engine accepts, in percent of the font's own line height. */
@@ -22,7 +23,7 @@ export function layoutFor(width: number, height: number, prefs: Preferences): La
     width: Math.round(width * ratio), height: Math.round(height * ratio),
     fontSize: Math.round(prefs.size * ratio),
     interline: nearest(interlines, prefs.leading / 1.25 * 100),
-    family: prefs.family, ink: prefs.ink, paper: prefs.paper, align: prefs.alignment,
+    family: prefs.family, ink: prefs.ink, paper: prefs.paper, align: prefs.alignment, hyphenation: prefs.hyphenation,
     columns: prefs.spread === 'always' ? 2 : 1,
     // The engine applies side margins to each column; in a spread they make
     // the gap between the two pages. One column uses the page's own padding.
@@ -32,7 +33,7 @@ export function layoutFor(width: number, height: number, prefs: Preferences): La
 
 /** Identifies a pagination. Colors repaint pages but never move text. */
 export function configHash(layout: Layout) {
-  const text = JSON.stringify([layout.width, layout.height, layout.fontSize, layout.interline, layout.family, layout.align, layout.columns, layout.marginX, layout.marginY])
+  const text = JSON.stringify([layout.width, layout.height, layout.fontSize, layout.interline, layout.family, layout.align, layout.columns, layout.marginX, layout.marginY, layout.hyphenation])
   let hash = 0
   for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619)
   return hash >>> 0

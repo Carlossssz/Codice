@@ -20,7 +20,7 @@ O leitor usa o **EraEPUB**, o motor de EPUB do ReadEra (The OpenReadEra Project,
 5. Seleção (`selection.ts`), citações (`highlights.ts` e `MarkLayer.tsx`), busca e links usam as caixas de caracteres e os XPointers que o motor informa.
 6. **Duas páginas:** o motor usa duas colunas e conta páginas por spread. A interface mostra páginas simples (spread × 2). `era_range_boxes` recebe a coluna (2 × spread, + 1 para a direita).
 
-Mapeamento das preferências: altura da linha ÷ 1,25 arredondada para os valores aceitos (80–200%); tamanho × devicePixelRatio. Qualquer alinhamento diferente de "original" descarta o CSS do livro e mantém suas fontes, como no ReadEra. "Georgia" usa a fonte Gelasio (OFL), embutida em `src-tauri/fonts`. As outras famílias usam fontes do sistema (`fonts.rs`).
+Mapeamento das preferências: altura da linha ÷ 1,25 arredondada para os valores aceitos (80–200%); tamanho × devicePixelRatio. Qualquer alinhamento diferente de "original" descarta o CSS do livro e mantém suas fontes, como no ReadEra. O "original" usa as classes filtradas do ReadEra (`ERA_EMBEDDED_STYLES` = 4, fontes e margens) com `CRE_EMBEDDED_STYLES` = 0. O CSS completo do CoolReader deixava a abertura de 5 a 9 vezes mais lenta (Duna: 7 s contra 1,3 s; 08/12/2026), e por isso não deve voltar. "Georgia" usa a fonte Gelasio (OFL), embutida em `src-tauri/fonts`. As outras famílias usam fontes do sistema (`fonts.rs`).
 
 ## Google Drive (dezembro de 2026)
 
@@ -35,11 +35,16 @@ Mapeamento das preferências: altura da linha ÷ 1,25 arredondada para os valore
 ## Atualizações sem a Play Store (dezembro de 2026)
 
 - O app Android segue o redirecionamento de `github.com/Carlossssz/Codice/releases/latest` até a tag (`AppUpdater.kt`; a API do GitHub tem limite de 60 consultas por hora por IP, por isso não é usada). Se a tag `vX.Y.Z` for maior que a versão instalada (versionCode = X·1000000 + Y·1000 + Z) e o release tiver os anexos `codice.apk` e `notes.md`, aparece a janela "Nova versão" com o texto do release (`UpdateDialog.tsx`, `updates.ts`). "Depois" esconde até o app abrir de novo (ou voltar depois de 10 min); "Atualizar" baixa e entrega ao instalador do Android. Configurações › Sobre mostra a versão e o botão.
-- **Sempre que o Carlos pedir um commit:** subir a versão (patch para correções, minor para novidades), escrever as novidades em `docs/releases/<versão>.md` (linhas com "- ", em português, do ponto de vista de quem usa o app), fazer o commit e rodar `.scriptselease.ps1 <versão>`, que muda a versão em `tauri.conf.json` e `package.json`, compila o APK arm64 assinado e cria o GitHub Release. Publicar exige o `gh` autenticado.
+- **Sempre que o Carlos pedir um commit:** subir a versão (patch para correções, minor para novidades), escrever as novidades em `docs/releases/<versão>.md` (linhas com "- ", em português, do ponto de vista de quem usa o app), fazer o commit e rodar `scripts/release.ps1 <versão>` (no PowerShell, `.\scripts\release.ps1`), que muda a versão em `tauri.conf.json` e `package.json`, compila o APK arm64 assinado e cria o GitHub Release. Publicar exige o `gh` autenticado.
 - A assinatura vem de `src-tauri/gen/android/keystore.properties` (fora do git), que aponta para a mesma chave do app instalado (`~/.android/debug.keystore`). Sem a mesma chave o Android recusa a atualização, e o SHA-1 do OAuth do Google também depende dela.
 - Depois que uma versão maior for instalada, um APK de debug com versão menor não instala por cima (downgrade): suba a versão antes de testar.
 
+## Widgets e o banco (dezembro de 2026)
 
+- **O Kotlin nunca abre `library.sqlite3`.** O Rust usa o SQLite embutido (rusqlite, WAL) e o Android tem o dele. As duas cópias, no mesmo processo, não enxergam as travas uma da outra e corromperam o banco. Ao achar o banco corrompido, o `DefaultDatabaseErrorHandler` do Android ainda apagou o arquivo, e a biblioteca do Carlos sumiu (08/12/2026).
+- Os widgets leem `widgets/books.json` e `widgets/covers/<id>.txt`, que `Library::widget_snapshot` grava a cada `refreshWidgets()`. Ao abrir, o app roda `PRAGMA quick_check`. Se o banco estiver danificado, ele copia o que estiver legível (`VACUUM INTO`) e guarda o arquivo danificado ao lado.
+
+## Motor (`engine/`)
 
 - `openreadera-src.zip`: fontes do motor com o patch de `patches/`. O CMake descompacta o arquivo em `engine/openreadera/` (ignorado pelo git).
 - `android/<abi>/liberaepub.so`: executáveis estáticos (musl, Zig). O Gradle os inclui como jniLibs (`useLegacyPackaging = true`), e o Rust os encontra pela pasta da própria biblioteca (`dladdr`).

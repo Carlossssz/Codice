@@ -124,6 +124,10 @@ fn delete_book(state: State<Library>, id: String) -> Result<()> {
     state.delete(&id, true)
 }
 #[tauri::command]
+fn widget_snapshot(state: State<Library>) -> Result<()> {
+    state.widget_snapshot()
+}
+#[tauri::command]
 fn list_books(state: State<Library>) -> Result<Vec<Book>> {
     state.list()
 }
@@ -205,6 +209,7 @@ pub fn run() {
             receive_external_epub,
             import_book,
             list_books,
+            widget_snapshot,
             delete_book,
             record_book_open,
             read_book,

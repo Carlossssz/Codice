@@ -1,12 +1,16 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { Book } from "./catalog";
 import { Choice, Picker } from "../Choice";
-import { Collections, type Collection } from "./Collections";
+import { isTauri } from "@tauri-apps/api/core";
+import { onBackButtonPress } from "@tauri-apps/api/app";
+import { CollectionBar, CollectionTiles, listCollections, type Collection } from "./Collections";
+import { BookPage } from "./BookPage";
 import { openingAnimation, setOpeningAnimation } from "../reader/portalSetting";
 import { builtinFonts, deleteFont, importFont, pickFontFile, useUserFonts } from "../reader/fonts";
 import { loadLibrary, updateBookDetails, updateLibrary, type BookDetails, type ReadingStatus, type ViewOptions } from "./libraryState";
+import { Icon } from "./Icon";
 import { PullToRefresh } from "./PullToRefresh";
-import { setWidgetStyle, widgetsAvailable, widgetStyle, type WidgetStyle } from "./android";
+import { sendAppToBackground, setWidgetStyle, widgetsAvailable, widgetStyle, type WidgetStyle } from "./android";
 import { checkForUpdate, installUpdate, UpdateDialog, updatesAvailable, updateSummary, useAppUpdate, useInstalledVersion } from "./UpdateDialog";
 import { watchForUpdates } from "./updates";
 
@@ -21,58 +25,17 @@ function setSeparateRemote(on: boolean) {
 }
 
 const widgetStyles: { style: WidgetStyle; label: string; detail: string }[] = [
-  { style: "plain", label: "Sem moldura", detail: "A capa inteira, com cantos arredondados" },
+  { style: "plain", label: "Sem moldura", detail: "A capa inteira, de cantos arredondados ou retos" },
   { style: "wood", label: "Moldura de quadro", detail: "Madeira escura e filete dourado" },
-  { style: "gold", label: "Borda dourada", detail: "Só o filete dourado, cantos retos" },
+  { style: "gold", label: "Fitilho", detail: "Um fitilho em volta da capa, dourado ou na cor escolhida em Editar" },
   { style: "book", label: "Livro", detail: "O livro em pé, com a lombada e o título" },
 ];
 
 const AppearancePresets = lazy(() => import("../reader/AppearancePresets").then(module => ({ default: module.AppearancePresets })));
 
-const icons = {
-  menu: "M3 6h18M3 12h18M3 18h18",
-  more: "M12 5h.01M12 12h.01M12 19h.01",
-  search: "M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z",
-  filter: "M3 4h18l-7 8v7l-4-2v-5L3 4Z",
-  sort: "M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4",
-  sortUp: "M12 20V4m-5 5 5-5 5 5",
-  sortDown: "M12 4v16m-5-5 5 5 5-5",
-  grid: "M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z",
-  gridThree: "M3 4h4v6H3zM10 4h4v6h-4zM17 4h4v6h-4zM3 14h4v6H3zM10 14h4v6h-4zM17 14h4v6h-4z",
-  list: "M8 5h13M8 12h13M8 19h13M3 5h.01M3 12h.01M3 19h.01",
-  import: "M12 3v11m-4-4 4 4 4-4M4 15v5h16v-5",
-  library: "M3 4h4v16H3zM9 4h4v16H9zm6 1 3-1 4 15-3 1z",
-  heart: "M20.8 5.6a5 5 0 0 0-7 0L12 7.4l-1.8-1.8a5 5 0 0 0-7 7L12 21l8.8-8.4a5 5 0 0 0 0-7Z",
-  bookmark: "M6 3h12v18l-6-5-6 5V3Z",
-  check: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Zm-14 0 3 3 5-6",
-  person: "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2Z",
-  layers: "m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5",
-  folder: "M3 5h7l2 2h9v13H3Z",
-  settings: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4",
-  pencil: "m15 5 4 4M4 20l4-1 12-12-4-4L4 15Z",
-  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6m4-6v6",
-  close: "m6 6 12 12M18 6 6 18",
-  back: "M20 12H4m6-6-6 6 6 6",
-  forward: "m9 5 7 7-7 7",
-  font: "M4 7V5h16v2M12 5v14M9 19h6",
-  widget: "M5 3h14v18H5ZM8 6h8v12H8Z",
-  openBook: "M2 5c3-1.3 6.5-1.3 10 1 3.5-2.3 7-2.3 10-1v14c-3-1.3-6.5-1.3-10 1-3.5-2.3-7-2.3-10-1ZM12 6v14",
-  cloud: "M7 18a5 5 0 0 1-.6-10A6.5 6.5 0 0 1 19 9.5a4.3 4.3 0 0 1-.5 8.5Z",
-  cloudDown: "M7 18a5 5 0 0 1-.6-10A6.5 6.5 0 0 1 19 9.5a4.3 4.3 0 0 1-.5 8.5M12 11v8m-3-3 3 3 3-3",
-  cloudOff: "M7 18a5 5 0 0 1-.6-10A6.5 6.5 0 0 1 19 9.5a4.3 4.3 0 0 1-.5 8.5ZM3 3l18 18",
-  account: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM6.5 18a6.3 6.3 0 0 1 11 0",
-  update: "M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5M12 8v5l3 2",
-  appearance: "M12 3a9 9 0 1 0 9 9c0-1.1-.9-2-2-2h-2a1.5 1.5 0 0 1-1-2.6l.8-.8A2 2 0 0 0 15.4 3H12ZM7 12h.01M9 7.5h.01M13 6.5h.01M8 16.5h.01",
-} as const;
-
-function Icon({ name }: { name: keyof typeof icons }) {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    strokeWidth={name === "more" ? 3 : 1.7} strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]}/></svg>;
-}
-
 const sections = [
   ["Biblioteca", "library"], ["Favoritos", "heart"], ["Para ler", "bookmark"], ["Lidos", "check"],
-  ["Autores", "person"], ["Séries", "layers"], ["Coleções", "folder"], ["Configurações", "settings"],
+  ["Autores", "person"], ["Coleções", "folder"], ["Configurações", "settings"],
 ] as const;
 type Section = typeof sections[number][0];
 const readingStatuses = ["Para ler", "Em leitura", "Lidos"] as const;
@@ -106,6 +69,10 @@ interface Props {
   onDelete: (book: Book) => Promise<void>;
   onRemoveDownload: (book: Book) => Promise<void>;
   onReturnToReader?: () => void;
+  /** Android's back is the library's: no book is open or opening. */
+  handlesBack?: boolean;
+  /** A short message at the bottom of the screen. */
+  onNotice: (text: string) => void;
   /** The connected Google account, whose Drive keeps the books. */
   account: string | null;
   /** Google sign-in works on this device (Android). */
@@ -118,7 +85,7 @@ interface Props {
   downloads: Record<string, number>;
 }
 
-export default function Library({ books, importing, opening, status, onImport, onOpen, onEdit, onDelete, onRemoveDownload, onReturnToReader,
+export default function Library({ books, importing, opening, status, onImport, onOpen, onEdit, onDelete, onRemoveDownload, onReturnToReader, onNotice, handlesBack,
   account, accountAvailable, syncing, onSync, onConnect, onDisconnect, downloads }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
@@ -139,7 +106,6 @@ export default function Library({ books, importing, opening, status, onImport, o
     setAccountBusy(true);
     try { await run(); } finally { setAccountBusy(false); }
   }
-  const [removing, setRemoving] = useState(false);
   const [animatedOpening, setAnimatedOpening] = useState(openingAnimation);
   const [separated, setSeparated] = useState(separateRemote);
   const { update } = useAppUpdate();
@@ -169,30 +135,30 @@ export default function Library({ books, importing, opening, status, onImport, o
   const [collections, setCollections] = useState<Collection[]>([]);
   const [selected, setSelected] = useState("");
   const [actions, setActions] = useState<Book | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [confirmRemove, setConfirmRemove] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [seriesDraft, setSeriesDraft] = useState("");
   const [error, setError] = useState("");
   useEffect(() => { setDetails(loadLibrary().books ?? {}); }, [books]);
+  const refreshCollections = async () => { if (isTauri()) setCollections(await listCollections()); };
+  useEffect(() => { void refreshCollections().catch(cause => setError(String(cause))); }, []);
+  const openCollection = section === "Coleções" ? collections.find(c => c.id === selected) : undefined;
+  const collectionTiles = section === "Coleções" && !openCollection;
   const statusOf = (book: Book): ReadingStatus => details[book.id]?.status ??
     (details[book.id]?.progress === 100 ? "Lidos" : book.cfi ? "Em leitura" : "Para ler");
   const authorOf = (book: Book) => book.author || "Autoria desconhecida";
-  const grouping = section === "Autores" || section === "Séries";
-  const groupOf = (book: Book) => section === "Autores" ? authorOf(book) : details[book.id]?.series ?? "";
-  const members = collections.find(c => c.id === selected)?.books;
+  const grouping = section === "Autores";
+  const groupOf = authorOf;
+  const members = openCollection?.books;
   const norm = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt");
   const needle = norm(query.trim());
   const scoped = books.filter(book => {
     if (section === "Favoritos" && !details[book.id]?.favorite) return false;
     if ((section === "Para ler" || section === "Lidos") && statusOf(book) !== section) return false;
-    if (section === "Coleções" && members && !members.includes(book.id)) return false;
+    if (section === "Coleções" && !members?.includes(book.id)) return false;
     if (grouping && (!groupOf(book) || (group && groupOf(book) !== group))) return false;
     if (filter === "Baixados") return book.downloaded;
     if (filter === "Não baixados") return !book.downloaded;
     return filter === "Todos" || statusOf(book) === filter;
   });
-  const filtered = scoped.filter(book => norm([book.title, book.author, details[book.id]?.series].join(" ")).includes(needle));
+  const filtered = scoped.filter(book => norm(book.title + " " + book.author).includes(needle));
   const order = view.order;
   if (order === "title" || order === "author") filtered.sort((a, b) => a[order].localeCompare(b[order], "pt"));
   if (order === "progress-desc" || order === "progress-asc") {
@@ -207,6 +173,7 @@ export default function Library({ books, importing, opening, status, onImport, o
   const shelfClass = view.mode === "list" ? "books list" : view.mode === "gridThree" ? "books books-three" : "books";
   const card = (book: Book) => {
     const progress = details[book.id]?.progress;
+    const read = statusOf(book) === "Lidos";
     const loading = downloads[book.id];
     return <article key={book.id}>
       <button className="book" disabled={opening} data-preview={(separated && !book.downloaded) || undefined}
@@ -218,12 +185,13 @@ export default function Library({ books, importing, opening, status, onImport, o
             <circle cx="12" cy="12" r="8.5" pathLength="100" strokeDasharray={loading > 0 ? loading + " 100" : "30 100"}/>
           </svg>}
         </span>}
+        {read && book.downloaded && <span className="book-read" aria-hidden="true"><span>Lido</span></span>}
         <span className="book-info"><strong>{book.title}</strong><em>{authorOf(book)}</em></span>
       </button>
-      <button className="edit icon-button" aria-label={"Opções de " + book.title} onClick={() => {
-        setConfirmDelete(false); setConfirmRemove(false); setError(""); setActions(book); setSeriesDraft(details[book.id]?.series ?? "");
-      }}><Icon name="more"/></button>
-      {progress != null && <div className="book-progress">
+      <button className="edit icon-button" aria-label={"Opções de " + book.title} onClick={() => { setError(""); setActions(book); }}><Icon name="more"/></button>
+      {read ? <div className="book-progress book-finished"><Icon name="check"/>
+        <span>Lido</span>
+      </div> : progress != null && <div className="book-progress">
         <progress value={progress} max={100} aria-label={"Progresso de " + book.title}/><span>{progress}%</span>
       </div>}
     </article>;
@@ -241,8 +209,31 @@ export default function Library({ books, importing, opening, status, onImport, o
     } catch (e) { setError(String(e)); return false; }
   }
   function navigate(next: Section) {
-    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showWidgetSettings(false); setFontNotice(""); setSection(next); setGroup(""); search(""); setFilter("Todos"); drawer.current?.close();
+    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showWidgetSettings(false); setFontNotice(""); setSection(next); setGroup(""); setSelected(""); search(""); setFilter("Todos"); drawer.current?.close();
   }
+  // Android's back steps back toward the Biblioteca: first an open sheet or
+  // menu, then a page inside Configurações, an author or a collection, then
+  // the section itself. On the Biblioteca, the app goes to the background.
+  const back = useRef(() => {});
+  back.current = () => {
+    const popover = document.querySelector<HTMLElement>(":popover-open");
+    const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
+    if (popover) popover.hidePopover();
+    else if (dialogs.length) dialogs.item(dialogs.length - 1).requestClose();
+    else if (appearanceSettings) showAppearanceSettings(false);
+    else if (showingFonts) { showFontSettings(false); setFontNotice(""); }
+    else if (showingAccount) showAccountSettings(false);
+    else if (showingWidget) showWidgetSettings(false);
+    else if (group) setGroup("");
+    else if (openCollection) setSelected("");
+    else if (section !== "Biblioteca") navigate("Biblioteca");
+    else sendAppToBackground();
+  };
+  useEffect(() => {
+    if (!handlesBack || onReturnToReader || !isTauri() || !/Android/i.test(navigator.userAgent)) return;
+    const registration = onBackButtonPress(() => back.current());
+    return () => { void registration.then(listener => listener.unregister()).catch(() => undefined); };
+  }, [handlesBack, onReturnToReader]);
   return (
     <div className="library" onDragOver={e => e.preventDefault()} onDrop={e => {
       e.preventDefault();
@@ -263,6 +254,9 @@ export default function Library({ books, importing, opening, status, onImport, o
           <Icon name={showingAppearance || showingSettings ? "back" : "menu"}/>
         </button>
         <h1>{showingAppearance ? "Cores" : showingFonts ? "Fontes" : showingAccount ? "Conta" : showingWidget ? "Widget" : section}</h1>
+        {syncing && !showingAppearance && !showingSettings && <span className="title-sync" role="status" aria-label="Sincronizando com o Google Drive">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" pathLength="100" strokeDasharray="28 100"/></svg>
+        </span>}
         {!showingAppearance && !showingSettings && <button className="icon-button top-actions" aria-label="Mais opções" popoverTarget="library-import"
           onClick={e => {
             const bounds = e.currentTarget.getBoundingClientRect();
@@ -437,6 +431,8 @@ export default function Library({ books, importing, opening, status, onImport, o
           </section>
         </div> : <>
           {account && <PullToRefresh onRefresh={onSync}/>}
+          {openCollection && <CollectionBar books={books} collection={openCollection} close={() => setSelected("")} refresh={refreshCollections}/>}
+          {!collectionTiles && <>
           <label className="library-search"><Icon name="search"/><input type="search" aria-label="Buscar na biblioteca"
             placeholder="Buscar na biblioteca" value={query} onChange={e => search(e.target.value)}/></label>
           <div className="filters">
@@ -455,13 +451,14 @@ export default function Library({ books, importing, opening, status, onImport, o
               </div>}
             </Picker>
           </div>
-          {section === "Coleções" && <Collections books={books} items={collections} selected={selected} select={setSelected} update={setCollections}/>}
+          </>}
           {grouping && group && <button className="group-back" onClick={() => setGroup("")}>← {section} · {group}</button>}
           {status && <p className="notice" role="status">{status}</p>}
-          {filtered.length === 0 ? <div className="empty">
-            <h2>{books.length ? (section === "Séries" && !query ? "Nenhuma série encontrada" : "Nenhum livro encontrado") : "Nenhum livro na biblioteca"}</h2>
+          {collectionTiles ? <CollectionTiles books={books} items={collections} open={setSelected} refresh={refreshCollections}/> :
+          filtered.length === 0 ? <div className="empty">
+            <h2>{!books.length ? "Nenhum livro na biblioteca" : openCollection && !openCollection.books.length ? "Coleção vazia" : "Nenhum livro encontrado"}</h2>
             {!books.length && <button disabled={importing} onClick={() => picker.current?.click()}>Importar livro</button>}
-            {section === "Séries" && books.length > 0 && !query && <p>Abra o menu de um livro para definir a série.</p>}
+            {books.length > 0 && openCollection && !openCollection.books.length && <p>Toque em “Adicionar livros” ou abra a página de um livro pelo ⋮.</p>}
           </div> : grouping && !group ? <ul className="library-groups">
             {groups.map(name => <li key={name}><button onClick={() => setGroup(name)}>{name} <span>{filtered.filter(book => groupOf(book) === name).length}</span></button></li>)}
           </ul> : <>
@@ -473,71 +470,20 @@ export default function Library({ books, importing, opening, status, onImport, o
         {error && !actions && <p role="alert">{error}</p>}
       </main>
       <UpdateDialog/>
-      {actions && <dialog className="book-sheet book-actions" aria-label={confirmDelete ? "Excluir livro" : confirmRemove ? "Remover download" : "Opções de " + actions.title}
-        ref={el => { if (el && !el.open) el.showModal(); }} onCancel={e => { e.preventDefault(); if (!deleting && !removing) { if (confirmDelete) setConfirmDelete(false); else if (confirmRemove) setConfirmRemove(false); else setActions(null); } }}
-        onClick={e => { if (!deleting && !removing && e.target === e.currentTarget) setActions(null); }}>
-        <div className="sheet-content">
-          {confirmDelete ? <>
-            <header className="sheet-header"><h2>Excluir livro?</h2></header>
-            <p>“{actions.title}” será removido da biblioteca junto com o progresso, marcadores e citações{actions.onDrive ? ", e o arquivo vai para a lixeira do Google Drive" : ""}.</p>
-            <div className="sheet-actions">
-              <button disabled={deleting} onClick={() => { setConfirmDelete(false); setError(""); }}>Cancelar</button>
-              <button className="book-delete" disabled={deleting} onClick={async () => {
-                setDeleting(true);
-                setError("");
-                try {
-                  await onDelete(actions);
-                  const localBooks = { ...loadLibrary().books };
-                  delete localBooks[actions.id];
-                  updateLibrary({ books: localBooks });
-                  setDetails(localBooks);
-                  setCollections(current => current.map(collection => ({ ...collection, books: collection.books.filter(id => id !== actions.id) })));
-                  setActions(null);
-                } catch (cause) {
-                  setError(String(cause));
-                } finally {
-                  setDeleting(false);
-                }
-              }}>Excluir livro</button>
-            </div>
-          </> : confirmRemove ? <>
-            <header className="sheet-header"><h2>Remover download?</h2></header>
-            <p>O arquivo de “{actions.title}” sai deste aparelho e continua no Google Drive. O progresso, os marcadores e as citações ficam salvos; para ler de novo, toque no livro para baixá-lo.</p>
-            <div className="sheet-actions">
-              <button disabled={removing} onClick={() => { setConfirmRemove(false); setError(""); }}>Cancelar</button>
-              <button disabled={removing} onClick={async () => {
-                setRemoving(true);
-                setError("");
-                try { await onRemoveDownload(actions); setActions(null); }
-                catch (cause) { setError(String(cause)); }
-                finally { setRemoving(false); }
-              }}><Icon name="cloudOff"/>Remover download</button>
-            </div>
-          </> : <>
-          <header className="sheet-header">
-            {actions.cover && <img src={actions.cover} alt=""/>}
-            <div><h2>{actions.title}</h2><p>{authorOf(actions)}</p></div>
-            <button className="icon-button favorite-toggle" aria-label="Favorito" aria-pressed={!!details[actions.id]?.favorite}
-              onClick={() => changeDetails(actions.id, { favorite: !details[actions.id]?.favorite })}><Icon name="heart"/></button>
-            <button className="icon-button" aria-label="Fechar" onClick={() => setActions(null)}><Icon name="close"/></button>
-          </header>
-          <div className="sheet-actions">
-            <button onClick={() => { setActions(null); onEdit(actions); }}><Icon name="pencil"/>Editar metadados</button>
-            {actions.downloaded && actions.onDrive && <button onClick={() => { setError(""); setConfirmRemove(true); }}><Icon name="cloudOff"/>Remover download</button>}
-            <button className="book-delete" onClick={() => { setError(""); setConfirmDelete(true); }}><Icon name="trash"/>Excluir livro</button>
-          </div>
-          <div className="sheet-status">Status de leitura
-            <Choice label="Status de leitura" value={statusOf(actions)} options={readingOptions}
-              onChange={status => changeDetails(actions.id, { status })}/>
-          </div>
-          <form className="sheet-series" onSubmit={e => { e.preventDefault(); if (changeDetails(actions.id, { series: seriesDraft.trim() })) setActions(null); }}>
-            <label>Série <input value={seriesDraft} maxLength={200} onChange={e => setSeriesDraft(e.target.value)}/></label>
-            <button type="submit">Salvar série</button>
-          </form>
-          </>}
-          {error && <p role="alert">{error}</p>}
-        </div>
-      </dialog>}
+      {actions && <BookPage key={actions.id} book={actions} favorite={!!details[actions.id]?.favorite} status={statusOf(actions)}
+        progress={details[actions.id]?.progress} collections={collections} refreshCollections={refreshCollections}
+        onClose={() => setActions(null)} onRead={() => onOpen(actions)} onEdit={() => onEdit(actions)} onNotice={onNotice}
+        onFavorite={() => changeDetails(actions.id, { favorite: !details[actions.id]?.favorite })}
+        onStatus={status => changeDetails(actions.id, { status })}
+        onRemoveDownload={() => onRemoveDownload(actions)}
+        onDelete={async () => {
+          await onDelete(actions);
+          const localBooks = { ...loadLibrary().books };
+          delete localBooks[actions.id];
+          updateLibrary({ books: localBooks });
+          setDetails(localBooks);
+          setCollections(current => current.map(collection => ({ ...collection, books: collection.books.filter(id => id !== actions.id) })));
+        }}/>}
     </div>
   );
 }

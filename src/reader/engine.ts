@@ -13,13 +13,15 @@ export type Preferences = {
   spread: 'none' | 'always'
   horizontalMargin: number
   margins: boolean
+  /** Break words at the end of a line (hyphenation) when the text is justified. */
+  hyphenation: boolean
   colorPresets: ColorPreset[]
 }
 
 export const defaults: Preferences = {
-  alignment: 'original', family: 'Georgia, serif', size: 19, ink: '#342e26', paper: '#f6f0e5',
+  alignment: 'left', family: 'Georgia, serif', size: 16, ink: '#342e26', paper: '#f6f0e5',
   leading: 1.6, spread: 'none',
-  horizontalMargin: 16, margins: true,
+  horizontalMargin: 25, margins: true, hyphenation: false,
   colorPresets: [
     { name: 'Laranja Vibrante', ink: '#000000', paper: '#f8934e' },
     { name: 'Terracota', ink: '#ffffff', paper: '#290d00' },

@@ -285,7 +285,7 @@ fn reading_state_quotes_and_colors_join_across_devices() {
     let (mine, dirty) = local_state(&library, &id).unwrap().unwrap();
     assert!(dirty);
     assert_eq!((mine.status.as_deref(), mine.progress, mine.position.as_deref()), (Some("Em leitura"), Some(40), Some(r#"{"xPath":"/body/p[3]","page":10}"#)));
-    let older = StateData { version: 1, id: id.clone(), updated_at: mine.updated_at - 1, status: Some("Lidos".into()), progress: Some(100), position: None };
+    let older = StateData { version: 1, id: id.clone(), updated_at: mine.updated_at - 1, status: Some("Lidos".into()), progress: Some(100), position: None, finished_at: Some(5) };
     assert!(!apply_state(&library, &older).unwrap());
     // A newer one wins, position included, and nothing is left to send.
     let newer = StateData { updated_at: mine.updated_at + 1, position: Some(r#"{"xPath":"/body/p[9]","page":80}"#.into()), ..older };
@@ -293,7 +293,16 @@ fn reading_state_quotes_and_colors_join_across_devices() {
     let (now, dirty) = local_state(&library, &id).unwrap().unwrap();
     assert!(!dirty);
     assert_eq!((now.status.as_deref(), now.progress, now.position.as_deref()), (Some("Lidos"), Some(100), Some(r#"{"xPath":"/body/p[9]","page":80}"#)));
-    assert!(library.states().unwrap().contains(&crate::library::BookState { id: id.clone(), status: Some("Lidos".into()), progress: Some(100) }));
+    assert!(library.states().unwrap().contains(&crate::library::BookState { id: id.clone(), status: Some("Lidos".into()), progress: Some(100), finished_at: Some(5) }));
+    // Marked as read here: the date is taken once and kept while it stays read.
+    library.set_state(&id, Some("Lidos"), None).unwrap();
+    assert_eq!(local_state(&library, &id).unwrap().unwrap().0.finished_at, Some(5));
+    library.set_state(&id, Some("Em leitura"), None).unwrap();
+    assert_eq!(local_state(&library, &id).unwrap().unwrap().0.finished_at, None);
+    library.set_state(&id, Some("Lidos"), None).unwrap();
+    let (again, _) = local_state(&library, &id).unwrap().unwrap();
+    assert!(again.finished_at.unwrap() > 5);
+    let now = StateData { status: Some("Lidos".into()), progress: Some(100), finished_at: Some(5), updated_at: again.updated_at + 1, ..again };
     assert!(apply_state(&library, &StateData { status: Some("Talvez".into()), updated_at: now.updated_at + 1, ..now.clone() }).is_err());
 
     // Quotes: a quote made elsewhere arrives, one deleted elsewhere goes,

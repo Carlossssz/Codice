@@ -6,7 +6,6 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.database.sqlite.SQLiteDatabase
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -30,7 +29,23 @@ internal object CoverWidgets {
     private fun prefs(context: Context) = context.getSharedPreferences("cover-widgets", Context.MODE_PRIVATE)
     fun bind(context: Context, widget: Int, book: String) = prefs(context).edit().putString(widget.toString(), book).apply()
     fun forget(context: Context, widget: Int) = prefs(context).edit()
-        .remove(widget.toString()).remove("$widget.rotation").remove("$widget.mirror").remove("$widget.style").apply()
+        .remove(widget.toString()).remove("$widget.rotation").remove("$widget.mirror").remove("$widget.style")
+        .apply { styles.forEach { remove("$widget.round.$it") } }.apply()
+    /** Whether the cover's corners are rounded, per widget and look: "plain"
+     * starts rounded (as the launcher rounds widgets), "gold" square. */
+    fun rounded(context: Context, widget: Int, style: String = style(context, widget)) =
+        prefs(context).getBoolean("$widget.round.$style", style == "plain")
+    fun setRounded(context: Context, widget: Int, style: String, on: Boolean) =
+        prefs(context).edit().putBoolean("$widget.round.$style", on).apply()
+    /** The ribbon's color chosen for a book (in the "gold" look), or null
+     * for the gold one. Like the spine's, it belongs to the book. */
+    fun ribbonColor(context: Context, book: String): Int? =
+        prefs(context).takeIf { it.contains("ribbon.$book") }?.getInt("ribbon.$book", 0)
+    fun setRibbonColor(context: Context, book: String, color: Int?) = prefs(context).edit().apply {
+        if (color == null) remove("ribbon.$book") else putInt("ribbon.$book", color)
+    }.apply()
+    /** The gold of the ribbon when no color is chosen. */
+    const val GOLD = 0xFFD9B06C.toInt()
     /** How the cover is turned in the widget: 0, 90, 180 or 270 degrees clockwise. */
     fun rotation(context: Context, widget: Int) = prefs(context).getInt("$widget.rotation", 0)
     fun setRotation(context: Context, widget: Int, degrees: Int) = prefs(context).edit().putInt("$widget.rotation", degrees).apply()
@@ -58,8 +73,8 @@ internal object CoverWidgets {
         if (style in styles) prefs(context).edit().putString("$widget.style", style).apply()
     }
     /** The cover drawn in a look, small, for the previews of Editar. */
-    fun preview(cover: Bitmap, style: String, size: Int, title: String, spine: Int?, ink: Int?): Bitmap =
-        framed(cover, size, size, maxOf(1, size / 40), style, 0, false, title, spine, ink)
+    fun preview(cover: Bitmap, style: String, size: Int, title: String, spine: Int?, ink: Int?, round: Boolean, ribbon: Int?): Bitmap =
+        framed(cover, size, size, maxOf(1, size / 40), style, 0, false, title, spine, ink, round, ribbon)
     /** Whether the cover is flipped left to right. */
     fun mirrored(context: Context, widget: Int) = prefs(context).getBoolean("$widget.mirror", false)
     fun setMirrored(context: Context, widget: Int, on: Boolean) = prefs(context).edit().putBoolean("$widget.mirror", on).apply()
@@ -92,27 +107,17 @@ internal object CoverWidgets {
     fun chooserMode(context: Context) = prefs(context).getString("chooser.mode", "gridThree") ?: "gridThree"
     fun setChooserMode(context: Context, mode: String) = prefs(context).edit().putString("chooser.mode", mode).apply()
     /** A small copy of a book's cover for the book list, about [width] pixels wide. */
-    fun thumbnail(context: Context, book: String, width: Int): Bitmap? = database(context)?.use { db ->
-        db.rawQuery("SELECT cover FROM books WHERE id=?", arrayOf(book)).use { cursor ->
-            if (cursor.moveToFirst() && !cursor.isNull(0)) {
-                val bytes = Base64.decode(cursor.getString(0).removePrefix("data:image/jpeg;base64,"), Base64.DEFAULT)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= width) sample *= 2
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-            } else null
-        }
+    fun thumbnail(context: Context, book: String, width: Int): Bitmap? {
+        val bytes = coverBytes(context, book) ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= width) sample *= 2
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
     }
     /** The cover of a book, decoded, or null. */
-    fun cover(context: Context, book: String): Bitmap? = database(context)?.use { db ->
-        db.rawQuery("SELECT cover FROM books WHERE id=?", arrayOf(book)).use { cursor ->
-            if (cursor.moveToFirst() && !cursor.isNull(0)) {
-                val bytes = Base64.decode(cursor.getString(0).removePrefix("data:image/jpeg;base64,"), Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } else null
-        }
-    }
+    fun cover(context: Context, book: String): Bitmap? =
+        coverBytes(context, book)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
     /** The automatic spine color: the average of the cover's left edge. */
     fun edgeColor(cover: Bitmap): Int {
         val strip = Bitmap.createBitmap(cover, 0, 0, maxOf(1, cover.width / 12), cover.height)
@@ -143,27 +148,30 @@ internal object CoverWidgets {
         val info = AppWidgetManager.getInstance(context).getAppWidgetInfo(widget) ?: return false
         return providers.any { ComponentName(context, it) == info.provider }
     }
-    private fun database(context: Context): SQLiteDatabase? {
-        // The Android Tauri PathPlugin returns dataDir for app_local_data_dir.
-        val file = File(context.dataDir, "library.sqlite3")
-        if (!file.isFile) return null
-        return SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+    // The widgets never open library.sqlite3: Android's SQLite and the app's
+    // own (Rust) in one process do not see each other's file locks, which
+    // corrupted the library. The app copies what they need to widgets/
+    // (Library::widget_snapshot); Tauri's app_local_data_dir is dataDir.
+    private fun snapshot(context: Context) = File(context.dataDir, "widgets")
+    private fun coverBytes(context: Context, book: String): ByteArray? {
+        if (!Regex("^[a-f0-9]{64}$").matches(book)) return null
+        val file = File(snapshot(context), "covers/$book.txt")
+        val text = runCatching { file.readText() }.getOrNull() ?: return null
+        return runCatching { Base64.decode(if (text.startsWith("data:")) text.substringAfter(",") else text, Base64.DEFAULT) }.getOrNull()
     }
+    /** The library's books, newest activity first, from the app's copy. */
+    private fun shelf(context: Context): List<Pair<Choice, Boolean>> {
+        val text = runCatching { File(snapshot(context), "books.json").readText() }.getOrNull() ?: return emptyList()
+        val list = runCatching { org.json.JSONArray(text) }.getOrNull() ?: return emptyList()
+        return (0 until list.length()).map { list.getJSONObject(it) }.map {
+            Choice(it.optString("id"), it.optString("title"), it.optString("author"), it.optInt("progress")) to it.optBoolean("cover")
+        }
+    }
+    private fun title(context: Context, book: String) = shelf(context).firstOrNull { it.first.id == book }?.first?.title ?: ""
     data class Choice(val id: String, val title: String, val author: String, val progress: Int = 0)
     /** The books with a cover, in the order chosen for the Editar screen. */
-    fun choices(context: Context, order: String = "added"): List<Choice> = database(context)?.use { db ->
-        val progress = order.startsWith("progress")
-        val sql = if (progress) "SELECT b.id,b.title,b.author,COALESCE(s.progress,0) FROM books b LEFT JOIN book_state s ON s.book_id=b.id WHERE b.cover IS NOT NULL ORDER BY b.activity_order DESC,b.rowid DESC"
-            else "SELECT id,title,author,0 FROM books WHERE cover IS NOT NULL ORDER BY activity_order DESC,rowid DESC"
-        val books = try {
-            db.rawQuery(sql, null).use { cursor ->
-                buildList { while (cursor.moveToNext()) add(Choice(cursor.getString(0), cursor.getString(1) ?: "", cursor.getString(2) ?: "", cursor.getInt(3))) }
-            }
-        } catch (e: Exception) {
-            db.rawQuery("SELECT id,title,author,0 FROM books WHERE cover IS NOT NULL", null).use { cursor ->
-                buildList { while (cursor.moveToNext()) add(Choice(cursor.getString(0), cursor.getString(1) ?: "", cursor.getString(2) ?: "", 0)) }
-            }
-        }
+    fun choices(context: Context, order: String = "added"): List<Choice> = run {
+        val books = shelf(context).filter { it.second }.map { it.first }
         val words = java.text.Collator.getInstance(java.util.Locale("pt", "BR")).apply { strength = java.text.Collator.PRIMARY }
         when (order) {
             "title" -> books.sortedWith { a, b -> words.compare(a.title, b.title) }
@@ -172,24 +180,18 @@ internal object CoverWidgets {
             "progress-asc" -> books.sortedBy { it.progress }
             else -> books
         }
-    }.orEmpty()
+    }
 
     fun render(context: Context, widget: Int) {
         val views = RemoteViews(context.packageName, R.layout.widget_cover)
         val id = book(context, widget)
-        val image = if (id == null) null else database(context)?.use { db ->
-            db.rawQuery("SELECT title,cover FROM books WHERE id=?", arrayOf(id)).use { cursor ->
-                if (cursor.moveToFirst() && !cursor.isNull(1)) {
-                    val encoded = cursor.getString(1).removePrefix("data:image/jpeg;base64,")
-                    val bytes = Base64.decode(encoded, Base64.DEFAULT)
-                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    bitmap?.let {
-                        views.setContentDescription(R.id.book_cover, cursor.getString(0))
-                        val (width, height, margin) = size(context, widget)
-                        framed(it, width, height, margin, style(context, widget), rotation(context, widget), mirrored(context, widget), cursor.getString(0) ?: "", spineColor(context, id), spineText(context, id)).also { _ -> it.recycle() }
-                    }
-                } else null
-            }
+        val image = if (id == null) null else cover(context, id)?.let {
+            val name = title(context, id)
+            views.setContentDescription(R.id.book_cover, name)
+            val (width, height, margin) = size(context, widget)
+            val bookMargin = margin - (margin * MIUI_RADIUS_DP / launcherRadiusDp(context)).toInt()
+            framed(it, width, height, margin, style(context, widget), rotation(context, widget), mirrored(context, widget), name,
+                spineColor(context, id), spineText(context, id), rounded(context, widget), ribbonColor(context, id), bookMargin).also { _ -> it.recycle() }
         }
         val action = if (image != null) {
             views.setImageViewBitmap(R.id.book_cover, image)
@@ -204,10 +206,24 @@ internal object CoverWidgets {
         views.setOnClickPendingIntent(R.id.book_cover, click)
         AppWidgetManager.getInstance(context).updateAppWidget(widget, views)
     }
+    private const val MIUI_RADIUS_DP = 14.5f
+    /** The radius with which the home screen rounds a widget's corners. MIUI
+     * cuts about 14.5 dp. Other launchers (Samsung's, Pixel's…) cut more, and
+     * on Android 12+ the system says how much; 20 dp is the guess before. */
+    private fun launcherRadiusDp(context: Context): Float {
+        val home = runCatching {
+            context.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName
+        }.getOrNull()
+        if (home == "com.miui.home" || home == "com.mi.android.globallauncher") return MIUI_RADIUS_DP
+        val system = if (android.os.Build.VERSION.SDK_INT >= 31) runCatching {
+            context.resources.getDimension(android.R.dimen.system_app_widget_background_radius) / context.resources.displayMetrics.density
+        }.getOrDefault(0f) else 0f
+        return maxOf(20f, system)
+    }
     /** The widget's size on the home screen in pixels, capped so the bitmap
      * stays small enough to send, and the transparent margin in the same
-     * pixels. MIUI rounds a widget's corners with a radius of about 14.5 dp;
-     * a square corner 5 dp in from each edge stays just clear of that arc. */
+     * pixels: a square corner that far in from each edge stays just clear of
+     * the launcher's arc (5 dp for MIUI's 14.5 dp). */
     private fun size(context: Context, widget: Int): Triple<Int, Int, Int> {
         val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(widget)
         val portrait = context.resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -219,7 +235,8 @@ internal object CoverWidgets {
         var h = height * density
         val scale = minOf(1f, 640f / maxOf(w, h))
         w *= scale; h *= scale
-        return Triple(maxOf(1, w.toInt()), maxOf(1, h.toInt()), Math.ceil(5.0 * density * scale).toInt())
+        val clear = 5.0 * launcherRadiusDp(context) / MIUI_RADIUS_DP
+        return Triple(maxOf(1, w.toInt()), maxOf(1, h.toInt()), Math.ceil(clear * density * scale).toInt())
     }
 
     /** The cover, cropped to the widget's shape, in the chosen style: alone
@@ -227,12 +244,27 @@ internal object CoverWidgets {
      * liner with a little shadow where the picture meets it. A transparent
      * margin around a frame keeps its corners square where the launcher
      * rounds the widget's. */
-    private fun framed(cover: Bitmap, fullWidth: Int, fullHeight: Int, frameMargin: Int, style: String, rotation: Int, mirror: Boolean, title: String = "", spine: Int? = null, ink: Int? = null): Bitmap {
-        if (style == "book") return book(cover, fullWidth, fullHeight, 0, rotation, mirror, title, spine, ink)
+    /** A color moved toward white (amount > 0) or black (amount < 0). */
+    private fun shade(color: Int, amount: Float): Int {
+        val target = if (amount > 0) 255 else 0
+        val a = kotlin.math.abs(amount)
+        fun mix(c: Int) = (c + (target - c) * a).toInt().coerceIn(0, 255)
+        return android.graphics.Color.rgb(mix(android.graphics.Color.red(color)), mix(android.graphics.Color.green(color)), mix(android.graphics.Color.blue(color)))
+    }
+
+    private fun framed(cover: Bitmap, fullWidth: Int, fullHeight: Int, frameMargin: Int, style: String, rotation: Int, mirror: Boolean, title: String = "", spine: Int? = null, ink: Int? = null,
+                       round: Boolean = style == "plain", ribbon: Int? = null, bookMargin: Int = 0): Bitmap {
+        // The book drawn as an object fits MIUI's arc with no margin; launchers
+        // that cut deeper get the difference, so its corners are not clipped.
+        if (style == "book") return book(cover, fullWidth, fullHeight, maxOf(0, bookMargin), rotation, mirror, title, spine, ink)
         val out = Bitmap.createBitmap(fullWidth, fullHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val plain = style == "plain"
-        val margin = if (plain) 0 else frameMargin
+        val curved = round && style != "wood"
+        // Rounded without a frame, the cover fills the widget and its corners
+        // follow the launcher's arc (about 14.5 dp); square, it keeps clear of it.
+        val margin = if (plain && curved) 0 else frameMargin
+        val radius = if (!curved) 0f else frameMargin * if (plain) 2.9f else 2.2f
         canvas.translate(margin.toFloat(), margin.toFloat())
         val width = fullWidth - 2 * margin
         val height = fullHeight - 2 * margin
@@ -254,8 +286,10 @@ internal object CoverWidgets {
             val cut = ((cover.height - cover.width / ratio) / 2).toInt()
             Rect(0, cut, cover.width, cover.height - cut)
         }
+        val innerRadius = maxOf(0f, radius - gold)
+        val window = Path().apply { addRoundRect(inner, innerRadius, innerRadius, Path.Direction.CW) }
         canvas.save()
-        canvas.clipRect(inner)
+        if (curved) canvas.clipPath(window) else canvas.clipRect(inner)
         canvas.translate(inner.centerX(), inner.centerY())
         canvas.rotate(rotation.toFloat())
         if (mirror) canvas.scale(-1f, 1f)
@@ -302,16 +336,21 @@ internal object CoverWidgets {
 
         if (plain) return out
 
-        // The gold liner around the picture.
+        // The liner (the ribbon) around the picture: gold, or the book's
+        // color with the same metallic play of light.
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = gold
         paint.color = 0xFF000000.toInt()
-        paint.shader = LinearGradient(0f, 0f, w, h,
-            intArrayOf(0xFFF1D49A.toInt(), 0xFFB8863F.toInt(), 0xFFE5C390.toInt(), 0xFF8A6430.toInt()),
-            floatArrayOf(0f, 0.4f, 0.65f, 1f), Shader.TileMode.CLAMP)
-        canvas.drawRect(wood + gold / 2, wood + gold / 2, w - wood - gold / 2, h - wood - gold / 2, paint)
+        val tones = if (ribbon == null || style == "wood") intArrayOf(0xFFF1D49A.toInt(), 0xFFB8863F.toInt(), 0xFFE5C390.toInt(), 0xFF8A6430.toInt())
+            else intArrayOf(shade(ribbon, 0.35f), shade(ribbon, -0.15f), shade(ribbon, 0.15f), shade(ribbon, -0.4f))
+        paint.shader = LinearGradient(0f, 0f, w, h, tones, floatArrayOf(0f, 0.4f, 0.65f, 1f), Shader.TileMode.CLAMP)
+        val line = RectF(wood + gold / 2, wood + gold / 2, w - wood - gold / 2, h - wood - gold / 2)
+        val lineRadius = maxOf(0f, radius - gold / 2)
+        if (curved) canvas.drawRoundRect(line, lineRadius, lineRadius, paint) else canvas.drawRect(line, paint)
         paint.shader = null
         paint.style = Paint.Style.FILL
+        canvas.save()
+        if (curved) canvas.clipPath(window)
 
         // The frame's shadow falling on the picture, from the top left.
         val shade = gold * 2.2f
@@ -322,6 +361,7 @@ internal object CoverWidgets {
         paint.shader = LinearGradient(inner.left, 0f, inner.left + shade, 0f, 0x4D000000, 0, Shader.TileMode.CLAMP)
         canvas.drawRect(inner.left, inner.top, inner.left + shade, inner.bottom, paint)
         paint.shader = null
+        canvas.restore()
         return out
     }
 
@@ -542,6 +582,7 @@ abstract class CoverProvider : AppWidgetProvider() {
             CoverWidgets.setRotation(context, new, CoverWidgets.rotation(context, old))
             CoverWidgets.setMirrored(context, new, CoverWidgets.mirrored(context, old))
             CoverWidgets.prefsStyle(context, old)?.let { CoverWidgets.setStyle(context, new, it) }
+            listOf("plain", "gold").forEach { CoverWidgets.setRounded(context, new, it, CoverWidgets.rounded(context, old, it)) }
             CoverWidgets.forget(context, old)
         }
     }

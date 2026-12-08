@@ -12,7 +12,7 @@
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::library::{check_cfi, check_state, colors_of, Library, Result};
+use crate::library::{check_cfi, check_state, colors_of, is_finished, Library, Result};
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -29,6 +29,9 @@ pub struct StateData {
     /// The reading position: ReadEra-style JSON with the engine's XPointer,
     /// which every device turns into its own page.
     pub position: Option<String>,
+    /// When it was marked as read; older versions of the app leave it out.
+    #[serde(default, rename = "finishedAt", skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<i64>,
 }
 
 /// This device's state of a book, and whether it changed since it was sent.
@@ -36,11 +39,11 @@ pub fn local_state(library: &Library, id: &str) -> Result<Option<(StateData, boo
     library
         .db()?
         .query_row(
-            "SELECT s.status, s.progress, s.updated_at, s.dirty, p.cfi FROM book_state s LEFT JOIN positions p ON p.book_id=s.book_id WHERE s.book_id=?1",
+            "SELECT s.status, s.progress, s.updated_at, s.dirty, p.cfi, s.finished_at FROM book_state s LEFT JOIN positions p ON p.book_id=s.book_id WHERE s.book_id=?1",
             [id],
             |r| {
                 Ok((
-                    StateData { version: 1, id: id.into(), status: r.get(0)?, progress: r.get(1)?, updated_at: r.get(2)?, position: r.get(4)? },
+                    StateData { version: 1, id: id.into(), status: r.get(0)?, progress: r.get(1)?, updated_at: r.get(2)?, position: r.get(4)?, finished_at: r.get(5)? },
                     r.get::<_, i64>(3)? != 0,
                 ))
             },
@@ -59,10 +62,12 @@ pub fn apply_state(library: &Library, data: &StateData) -> Result<bool> {
     let tx = db.transaction().map_err(err)?;
     let changed = tx
         .execute(
-            "INSERT INTO book_state(book_id,status,progress,updated_at,dirty) SELECT ?1,?2,?3,?4,0 WHERE EXISTS(SELECT 1 FROM books WHERE id=?1)
-             ON CONFLICT(book_id) DO UPDATE SET status=excluded.status, progress=excluded.progress, updated_at=excluded.updated_at, dirty=0
+            "INSERT INTO book_state(book_id,status,progress,updated_at,dirty,finished_at)
+             SELECT ?1,?2,?3,?4,0,CASE WHEN ?6 THEN COALESCE(?5,?4) END WHERE EXISTS(SELECT 1 FROM books WHERE id=?1)
+             ON CONFLICT(book_id) DO UPDATE SET status=excluded.status, progress=excluded.progress, updated_at=excluded.updated_at, dirty=0,
+                finished_at=CASE WHEN ?6 THEN COALESCE(?5, book_state.finished_at, excluded.updated_at) END
              WHERE book_state.updated_at < excluded.updated_at",
-            params![data.id, data.status, data.progress, data.updated_at],
+            params![data.id, data.status, data.progress, data.updated_at, data.finished_at, is_finished(data.status.as_deref(), data.progress)],
         )
         .map_err(err)?
         > 0;

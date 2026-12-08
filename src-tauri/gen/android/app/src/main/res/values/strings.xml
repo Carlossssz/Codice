@@ -34,6 +34,13 @@
     <string name="widget_model">Modelo</string>
     <string name="widget_model_plain">Sem moldura</string>
     <string name="widget_model_wood">Quadro</string>
-    <string name="widget_model_gold">Dourada</string>
+    <string name="widget_model_gold">Fitilho</string>
     <string name="widget_model_book">Livro</string>
+    <string name="widget_search">Buscar por título ou autor</string>
+    <string name="widget_no_match">Nenhum livro encontrado</string>
+    <string name="widget_ribbon">Cor do fitilho</string>
+    <string name="widget_ribbon_auto">Dourado</string>
+    <string name="widget_corners">Cantos</string>
+    <string name="widget_corners_round">Arredondados</string>
+    <string name="widget_corners_square">Retos</string>
 </resources>

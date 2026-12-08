@@ -57,6 +57,9 @@ export function Appearance({ value, onChange, onCreatePreset }: Props) {
       action={{ label: 'Importar fonte', run: () => void addFont() }}/>
       {fontError && <p className="reader-font-error" role="alert">{fontError}</p>}</div>
     <div className="reader-choice">Alinhamento<Choice label="Alinhamento" value={value.alignment} options={alignments} onChange={next => change('alignment', next)}/></div>
+    {(value.alignment === 'justify' || value.alignment === 'original') &&
+      <button className="reader-margin-toggle" type="button" role="switch" aria-checked={value.hyphenation}
+        onClick={() => change('hyphenation', !value.hyphenation)}>Quebrar palavras <span aria-hidden="true"/></button>}
     <div className="reader-choice">Layout<Choice label="Layout" value={value.spread} options={layouts} onChange={next => change('spread', next)}/></div>
     <button className="reader-margin-toggle" type="button" role="switch" aria-checked={value.margins}
       onClick={() => change('margins', !value.margins)}>Margens laterais <span aria-hidden="true"/></button>
