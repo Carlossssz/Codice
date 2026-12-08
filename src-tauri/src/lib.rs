@@ -196,8 +196,23 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            let library =
-                Library::open(&app.path().app_local_data_dir()?).map_err(std::io::Error::other)?;
+            // Right after an update the previous process may still hold the
+            // database for a moment: try again before giving up.
+            let root = app.path().app_local_data_dir()?;
+            let mut attempt = 0;
+            let library = loop {
+                match Library::open(&root) {
+                    Ok(library) => break library,
+                    Err(e) => {
+                        eprintln!("Codice: a biblioteca não abriu (tentativa {}): {e}", attempt + 1);
+                        attempt += 1;
+                        if attempt == 5 {
+                            return Err(std::io::Error::other(e).into());
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(600));
+                    }
+                }
+            };
             app.manage(library);
             app.manage(drive::Drive::new());
             app.manage(era::Era::new(app.handle()).map_err(std::io::Error::other)?);

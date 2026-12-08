@@ -37,7 +37,9 @@ Set-Version 'package.json'
 
 # O PowerShell 5.1 trata o stderr de programas como erro: só o código de saída vale.
 $ErrorActionPreference = 'Continue'
-npm run tauri -- android build --apk --target aarch64
+# arm64 para celulares; x86_64 para Chromebooks, emuladores e o emulador de testes
+# (o código ARM traduzido trava o motor ao iniciar).
+npm run tauri -- android build --apk --target aarch64 x86_64
 $ErrorActionPreference = 'Stop'
 if ($LASTEXITCODE -ne 0) { throw 'A compilação falhou.' }
 

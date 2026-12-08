@@ -141,12 +141,19 @@ fn recover_if_damaged(path: &Path) -> Result<()> {
     if !path.is_file() {
         return Ok(());
     }
-    let healthy = Connection::open(path)
-        .and_then(|db| db.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)))
-        .map(|answer| answer == "ok")
-        .unwrap_or(false);
-    if healthy {
-        return Ok(());
+    let check = Connection::open(path).and_then(|db| {
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
+    });
+    match check {
+        Ok(answer) if answer == "ok" => return Ok(()),
+        Ok(_) => {}
+        // Only a damaged file is set aside. A database that is busy or could
+        // not be read for another reason stays where it is: moving it would
+        // hide the whole library.
+        Err(rusqlite::Error::SqliteFailure(e, _))
+            if matches!(e.code, rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase) => {}
+        Err(e) => return Err(err(e)),
     }
     let sibling = |suffix: &str| path.with_file_name(format!("library{suffix}"));
     let recovered = sibling(".recovered.sqlite3");
@@ -211,6 +218,7 @@ impl Library {
         }
         recover_if_damaged(&root.join("library.sqlite3"))?;
         let mut db = Connection::open(root.join("library.sqlite3")).map_err(err)?;
+        db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")
             .map_err(err)?;
         let version: u32 = db

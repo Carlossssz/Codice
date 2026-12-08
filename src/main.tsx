@@ -194,7 +194,8 @@ function App() {
   /** The book with its EPUB on the device, downloaded from Drive if needed. */
   const ensureDownloaded = useCallback(async (book: Book, report?: (percent: number) => void) => {
     if (book.downloaded) return book;
-    const current = accountRef.current;
+    // The saved account, also when this runs before it was first read.
+    const current = accountRef.current ?? await cloudAccount().catch(() => null);
     if (!current || !book.onDrive) throw new Error("Conecte a conta Google para baixar este livro.");
     report?.(0);
     await downloadBook(current, book.id, fraction => report?.(Math.min(99, Math.round(fraction * 100))));
