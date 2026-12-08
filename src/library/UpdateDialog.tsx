@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
-import { checkForUpdate, dismissUpdate, installUpdate, noteLines, updatesAvailable, useAppUpdate, type UpdateState } from "./updates";
+import { checkForUpdate, dismissUpdate, installUpdate, noteLines, notesSince, updatesAvailable, useAppUpdate, type UpdateState } from "./updates";
 
 function sizeLabel(bytes: number) {
   return bytes > 0 ? ` · ${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : "";
 }
 
-function Notes({ notes }: { notes: string }) {
+function Notes({ notes: all, current }: { notes: string; current?: string }) {
+  const { notes, versions } = notesSince(all, current);
   const lines = noteLines(notes);
   if (!lines.length) return <p className="update-empty">Correções e melhorias.</p>;
   const blocks: ReactNode[] = [];
@@ -19,7 +20,7 @@ function Notes({ notes }: { notes: string }) {
   for (const line of lines) {
     if (line.item) { items.push(line.text); continue; }
     flush();
-    blocks.push(<p key={blocks.length}>{line.text}</p>);
+    blocks.push(versions.includes(line.text) ? <h3 key={blocks.length}>{line.text}</h3> : <p key={blocks.length}>{line.text}</p>);
   }
   flush();
   return <div className="update-notes">{blocks}</div>;
@@ -49,7 +50,7 @@ export function UpdateDialog() {
           <p>{update.current ? `Você está na ${update.current}` : "Uma atualização está disponível"}{sizeLabel(offered.size)}</p>
         </div>
       </header>
-      <Notes notes={offered.notes}/>
+      <Notes notes={offered.notes} current={update.current}/>
       {progress && <div className="update-progress" role="status">
         <span>{progress}</span>
         {update.state === "downloading" && <i style={{ width: update.progress + "%" }}/>}

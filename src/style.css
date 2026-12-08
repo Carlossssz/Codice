@@ -632,6 +632,9 @@ dialog.book-sheet.update-dialog { max-height: min(86dvh, 640px); }
 .update-notes, .update-empty { overflow: auto; margin: 0; color: #d8d0c4; font-size: 14px; line-height: 1.5; border-block: 1px solid #302d28; padding-block: 10px; }
 .update-notes p { margin: 8px 0 4px; color: #f3ede2; font-weight: 600; }
 .update-notes p:first-child { margin-top: 0; }
+.update-notes h3 { margin: 14px 0 2px; color: #e5b66e; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.update-notes h3:first-child { margin-top: 0; }
+.update-notes h3 + p { margin-top: 4px; }
 .update-notes ul { margin: 0; padding-left: 20px; }
 .update-notes li + li { margin-top: 4px; }
 .update-notes li::marker { color: #e5b66e; }

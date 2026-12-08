@@ -51,7 +51,19 @@ New-Item -ItemType Directory -Force $out | Out-Null
 $apk = Join-Path $out "codice.apk"
 Copy-Item $built $apk -Force
 $notesAsset = Join-Path $out "notes.md"
-Copy-Item $notes $notesAsset -Force
+# notes.md junta as novidades das últimas versões, da mais nova para a mais
+# antiga, cada uma sob "## Versão X.Y.Z": o app mostra só as que são mais
+# novas que a instalada. A 0.2.0, a primeira que se atualiza sozinha, fica de
+# fora (quem a tem já a conhece) e mostra o arquivo inteiro.
+$byNumber = { param($v) $p = $v.Split('.'); [int]$p[0] * 1000000 + [int]$p[1] * 1000 + [int]$p[2] }
+$newest = & $byNumber $Version
+$sections = Get-ChildItem (Join-Path $root 'docs/releases') -Filter '*.md' |
+  Where-Object { $_.BaseName -match '^\d+\.\d+\.\d+$' } |
+  Where-Object { (& $byNumber $_.BaseName) -gt (& $byNumber '0.2.0') -and (& $byNumber $_.BaseName) -le $newest } |
+  Sort-Object { & $byNumber $_.BaseName } -Descending |
+  Select-Object -First 10 |
+  ForEach-Object { "## Versão $($_.BaseName)`n" + [IO.File]::ReadAllText($_.FullName, [Text.Encoding]::UTF8).Trim() }
+[IO.File]::WriteAllText($notesAsset, ($sections -join "`n`n") + "`n", (New-Object Text.UTF8Encoding $false))
 Write-Host "APK: $apk"
 
 if ($NoPublish) { return }

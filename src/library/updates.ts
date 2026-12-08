@@ -100,3 +100,29 @@ export function noteLines(notes: string) {
     .map(line => /^[-*•]\s+/.test(line) ? { item: true, text: line.replace(/^[-*•]\s+/, '') }
       : { item: false, text: line.replace(/^#+\s*/, '') })
 }
+
+const versionHeading = /^#+\s*Versão\s+(\d+\.\d+\.\d+)\s*$/
+const versionNumber = (version: string) => version.split('.').reduce((total, part) => total * 1000 + (Number(part) || 0), 0)
+
+/** notes.md carries what each recent version brought, newest first, under
+ * "## Versão X.Y.Z" headings: of those, the versions newer than the one
+ * installed. With a single version left its heading is dropped, as the
+ * window's title already names it. */
+export function notesSince(notes: string, current?: string) {
+  const sections: { version: string; lines: string[] }[] = []
+  const loose: string[] = []
+  for (const line of notes.split(/\r?\n/)) {
+    const heading = line.trim().match(versionHeading)
+    if (heading) sections.push({ version: heading[1], lines: [] })
+    else (sections.length ? sections[sections.length - 1].lines : loose).push(line)
+  }
+  if (!sections.length) return { notes, versions: [] as string[] }
+  const installed = current ? versionNumber(current) : 0
+  const kept = sections.filter(section => versionNumber(section.version) > installed)
+  const shown = kept.length ? kept : sections.slice(0, 1)
+  if (shown.length === 1) return { notes: shown[0].lines.join('\n'), versions: [] as string[] }
+  return {
+    notes: shown.map(section => `## Versão ${section.version}\n${section.lines.join('\n')}`).join('\n'),
+    versions: shown.map(section => 'Versão ' + section.version),
+  }
+}
