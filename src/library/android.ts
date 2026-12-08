@@ -1,3 +1,5 @@
+import { receiveUpdate } from './updates'
+
 interface WidgetPort {
   postMessage(message: string): void
   onmessage: ((event: MessageEvent<string>) => void) | null
@@ -51,6 +53,7 @@ export function listenForAndroidRead(open: (request: ReadRequest) => void) {
       if (width > 0 && height > 0) readerViewport.dispatchEvent(new CustomEvent('size', { detail: { width, height } }))
       return
     }
+    if (request?.kind === 'update') { receiveUpdate(request); return }
     if (request?.kind === 'google' && Number.isSafeInteger(request.request)) {
       googleReplies.dispatchEvent(new CustomEvent('reply', { detail: request }))
       return
@@ -73,6 +76,23 @@ export function listenForAndroidRead(open: (request: ReadRequest) => void) {
 }
 
 export function refreshWidgets() { window.FolioWidget?.postMessage('refresh') }
+
+/** The look of the cover widgets on the home screen. */
+export type WidgetStyle = 'plain' | 'wood' | 'gold' | 'book'
+const widgetStyleKey = 'codice.widgetStyle'
+/** Whether this device has cover widgets (Android). */
+export const widgetsAvailable = () => !!window.FolioWidget
+export function widgetStyle(): WidgetStyle {
+  try {
+    const saved = localStorage.getItem(widgetStyleKey)
+    return saved === 'plain' || saved === 'wood' || saved === 'book' ? saved : 'gold'
+  } catch { return 'gold' }
+}
+/** Android keeps the choice for the widgets and draws them again. */
+export function setWidgetStyle(style: WidgetStyle) {
+  try { localStorage.setItem(widgetStyleKey, style) } catch { /* the widgets still change */ }
+  window.FolioWidget?.postMessage('widget-' + style)
+}
 
 export function setReaderFullscreen(active: boolean) {
   window.FolioWidget?.postMessage(active ? 'reader-fullscreen' : 'reader-exit')

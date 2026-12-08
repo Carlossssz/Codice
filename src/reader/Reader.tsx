@@ -652,7 +652,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       remove={item => void changeItem(id => removeReadingItem(id, item.id))} saving={savingItem} error={itemsError}/>}
     {error && <div className="reader-error" role="alert">{error}</div>}
     {layoutPending && ready && panel !== 'appearance' && <div className="reader-opening" role="status">Ajustando as páginas…</div>}
-    {!portalGone && panel !== 'appearance' && <BookPortal paper={prefsReady ? prefs.paper : undefined} leaving={ready} intro={false} title={title} resumed={!!initialCfi}
+    {!portalGone && panel !== 'appearance' && <BookPortal paper={prefsReady ? prefs.paper : undefined} ink={prefsReady ? prefs.ink : undefined} leaving={ready} intro={false} title={title}
       status={layoutPending ? 'Preparando as páginas…' : 'Abrindo o livro…'} error={error} onBack={onClose}/>}
     <div className="reader-reading-area" inert={!ready || layoutPending} data-jumping={jumping || undefined}>
       <div ref={surfaceRef} className="reader-page" style={paperStyle} inert={previewing}>

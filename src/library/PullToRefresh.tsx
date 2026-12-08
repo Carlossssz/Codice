@@ -4,10 +4,12 @@ const trigger = 72;
 const most = 120;
 
 /** Pulling the library down from its top syncs it, with a spinning ring that
- * follows the finger, as in Google's apps. */
-export function PullToRefresh({ syncing, onRefresh }: { syncing: boolean; onRefresh: () => Promise<void> }) {
+ * follows the finger, as in Google's apps. The ring shows only for a sync the
+ * pull started: the automatic ones run without it. */
+export function PullToRefresh({ onRefresh }: { onRefresh: () => Promise<void> }) {
   const [pull, setPull] = useState(0);
   const [dragging, setDragging] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const latest = useRef({ syncing, onRefresh });
   latest.current = { syncing, onRefresh };
   useEffect(() => {
@@ -38,7 +40,9 @@ export function PullToRefresh({ syncing, onRefresh }: { syncing: boolean; onRefr
       setDragging(false);
       if (distance >= trigger && !latest.current.syncing) {
         setPull(trigger);
-        void latest.current.onRefresh().finally(() => setPull(0));
+        latest.current.syncing = true;
+        setSyncing(true);
+        void latest.current.onRefresh().finally(() => { setSyncing(false); setPull(0); });
       } else setPull(0);
       distance = 0;
     }

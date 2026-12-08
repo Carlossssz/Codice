@@ -9,4 +9,31 @@
     <string name="widget_empty">Importe um livro com capa na biblioteca para adicioná-lo à tela inicial.</string>
     <string name="widget_error">Falha ao ler a biblioteca. Abra o leitor e tente novamente.</string>
     <string name="widget_reassign">Escolher outra capa</string>
+    <string name="widget_rotate">Girar · %1$d°</string>
+    <string name="widget_mirror_off">Espelhar · não</string>
+    <string name="widget_mirror_on">Espelhar · sim</string>
+    <string name="widget_spine">Cor da lombada</string>
+    <string name="widget_spine_auto">Automática, da capa</string>
+    <string name="widget_close">Fechar</string>
+    <string name="widget_edit">Editar widget</string>
+    <string name="widget_appearance">Aparência</string>
+    <string name="widget_spine_text">Texto da lombada</string>
+    <string name="widget_text_auto">Automático, claro ou escuro</string>
+    <string name="widget_custom">Cor personalizada</string>
+    <string name="widget_use">Usar</string>
+    <string name="widget_book">Livro</string>
+    <string name="widget_order_added">Mais recentes</string>
+    <string name="widget_order_title">Título</string>
+    <string name="widget_order_author">Autor</string>
+    <string name="widget_order_progress_desc" formatted="false">% lida, maior primeiro</string>
+    <string name="widget_order_progress_asc" formatted="false">% lida, menor primeiro</string>
+    <string name="widget_order">Ordenar livros</string>
+    <string name="widget_mode_grid">Grade</string>
+    <string name="widget_mode_three">Grade de 3</string>
+    <string name="widget_mode_list">Lista</string>
+    <string name="widget_model">Modelo</string>
+    <string name="widget_model_plain">Sem moldura</string>
+    <string name="widget_model_wood">Quadro</string>
+    <string name="widget_model_gold">Dourada</string>
+    <string name="widget_model_book">Livro</string>
 </resources>

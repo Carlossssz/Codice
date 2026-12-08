@@ -32,7 +32,7 @@ export function Picker({ label, trigger, children, className, dialogClassName, d
   </>;
 }
 
-export function Choice<T extends string>({ label, value, options, onChange, icon, compact, disabled, placeholder, action }: {
+export function Choice<T extends string>({ label, value, options, onChange, icon, compact, disabled, placeholder, action, header, dialogClassName }: {
   label: string;
   value: T;
   options: readonly Option<T>[];
@@ -42,9 +42,12 @@ export function Choice<T extends string>({ label, value, options, onChange, icon
   disabled?: boolean;
   placeholder?: string;
   action?: { label: string; run: () => void };
+  /** Shown above the options. */
+  header?: ReactNode;
+  dialogClassName?: string;
 }) {
   const selected = options.find(option => option.value === value);
-  return <Picker label={label} className={compact ? "filter" : undefined} disabled={disabled} trigger={<>
+  return <Picker label={label} className={compact ? "filter" : undefined} dialogClassName={dialogClassName} disabled={disabled} trigger={<>
     {icon}<span className="choice-option-label">
       {(compact ? selected?.compactLabel : undefined) ?? selected?.label ?? placeholder ?? options[0]?.label}{selected?.icon}
     </span>
@@ -53,6 +56,7 @@ export function Choice<T extends string>({ label, value, options, onChange, icon
     </svg>
   </>}>
     {close => <>
+      {header}
       {options.length > 0 && <div className="picker-options">
         {options.map(option => <button type="button" key={option.value} aria-pressed={option.value === value}
           aria-label={option.ariaLabel}

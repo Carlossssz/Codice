@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { paint, type PageCache } from './era'
 import type { MarkIndex, MarkRect } from './highlights'
 import { MarkLayer } from './MarkLayer'
+import { exitTime } from './BookPortal'
 
 const translate = (x: number) => `translateX(${x}px)`
 export const previewDistance = 10
@@ -311,12 +312,20 @@ export function PagePreviews({ cache, marks, found, trackRef, current, total, co
   // the side the next card comes from (1 from the right, -1 from the left).
   const scroll = useRef<{ pages: StripItem[]; at: number; dir: number; side: number; frame: number } | null>(null)
   const [fakeUrls, setFakeUrls] = useState<string[]>([])
+  // Encoding a stand-in page holds the screen for about 45 ms, which made the
+  // opening animation stutter on the first book after starting the app. They
+  // are made once the animation is over, or at once if the strip needs them.
+  const needFakes = seeking !== null
   useEffect(() => {
-    const images = stagedFakes(look, width, height)
-    setFakeUrls(images.urls)
-    images.listeners.add(setFakeUrls)
-    return () => { images.listeners.delete(setFakeUrls) }
-  }, [look, width, height])
+    let images: FakeImages | null = null
+    const start = () => {
+      images = stagedFakes(look, width, height)
+      setFakeUrls(images.urls)
+      images.listeners.add(setFakeUrls)
+    }
+    const timer = needFakes ? (start(), 0) : opening ? 0 : window.setTimeout(start, exitTime + 1000)
+    return () => { window.clearTimeout(timer); images?.listeners.delete(setFakeUrls) }
+  }, [look, width, height, opening, needFakes])
   const [strip, setStrip] = useState<{ pages: StripItem[]; at: number } | null>(null)
   useLayoutEffect(() => {
     const track = trackRef.current

@@ -32,7 +32,14 @@ Mapeamento das preferências: altura da linha ÷ 1,25 arredondada para os valore
 - Um livro sem EPUB local é uma prévia (capa em cinza, no fim da biblioteca, depois do marcador "Não baixados"). Tocar nela só baixa o livro; sem internet, um aviso rápido (`app-toast`) diz isso. O widget do Android baixa e abre. "Remover download" mantém a prévia. Excluir manda os arquivos para a lixeira do Drive (`drive_trash`, refeito na sincronização). A sincronização roda ao abrir o app, depois de importar ou editar metadados, ao puxar a biblioteca para baixo, ao voltar ao app depois de 5 min e, se houver algo pendente (`drive_pending`), ao fechar um livro ou sair do app.
 - Funcionar exige um cliente OAuth "Android" no Google Cloud (pacote `br.com.leitorepub.app` + SHA-1 da assinatura). Sem ele o login falha com o erro 10.
 
-## Motor (`engine/`)
+## Atualizações sem a Play Store (dezembro de 2026)
+
+- O app Android segue o redirecionamento de `github.com/Carlossssz/Codice/releases/latest` até a tag (`AppUpdater.kt`; a API do GitHub tem limite de 60 consultas por hora por IP, por isso não é usada). Se a tag `vX.Y.Z` for maior que a versão instalada (versionCode = X·1000000 + Y·1000 + Z) e o release tiver os anexos `codice.apk` e `notes.md`, aparece a janela "Nova versão" com o texto do release (`UpdateDialog.tsx`, `updates.ts`). "Depois" esconde até o app abrir de novo (ou voltar depois de 10 min); "Atualizar" baixa e entrega ao instalador do Android. Configurações › Sobre mostra a versão e o botão.
+- **Sempre que o Carlos pedir um commit:** subir a versão (patch para correções, minor para novidades), escrever as novidades em `docs/releases/<versão>.md` (linhas com "- ", em português, do ponto de vista de quem usa o app), fazer o commit e rodar `.scriptselease.ps1 <versão>`, que muda a versão em `tauri.conf.json` e `package.json`, compila o APK arm64 assinado e cria o GitHub Release. Publicar exige o `gh` autenticado.
+- A assinatura vem de `src-tauri/gen/android/keystore.properties` (fora do git), que aponta para a mesma chave do app instalado (`~/.android/debug.keystore`). Sem a mesma chave o Android recusa a atualização, e o SHA-1 do OAuth do Google também depende dela.
+- Depois que uma versão maior for instalada, um APK de debug com versão menor não instala por cima (downgrade): suba a versão antes de testar.
+
+
 
 - `openreadera-src.zip`: fontes do motor com o patch de `patches/`. O CMake descompacta o arquivo em `engine/openreadera/` (ignorado pelo git).
 - `android/<abi>/liberaepub.so`: executáveis estáticos (musl, Zig). O Gradle os inclui como jniLibs (`useLegacyPackaging = true`), e o Rust os encontra pela pasta da própria biblioteca (`dladdr`).

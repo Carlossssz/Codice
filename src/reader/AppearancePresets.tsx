@@ -64,7 +64,7 @@ export function AppearancePresets() {
       const colorPresets = originalName === undefined ? [...current.colorPresets, preset] :
         current.colorPresets.map(item => item.name === originalName ? preset : item)
       return { ...current, colorPresets }
-    }, originalName === undefined ? 'Predefinição salva.' : 'Cores atuaisizada.')
+    }, originalName === undefined ? 'Predefinição salva.' : 'Predefinição atualizada.')
   }
 
   if (!prefs) return <p role={error ? 'alert' : 'status'}>{error || 'Carregando cores…'}</p>

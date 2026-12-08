@@ -1,6 +1,7 @@
 import { type Preferences } from './engine'
 import { useState } from 'react'
 import { Choice, type Option } from '../Choice'
+import { ColorChoice } from './ColorChoice'
 import { builtinFonts, importFont, pickFontFile, userPrefix, useUserFonts } from './fonts'
 
 type Props = { value: Preferences; onChange: (prefs: Preferences) => void; onCreatePreset?: () => void }
@@ -36,8 +37,11 @@ export function Appearance({ value, onChange, onCreatePreset }: Props) {
     }
   }
   return <section className="reader-settings" aria-label="Personalização">
-    {(onCreatePreset || value.colorPresets.length > 0) && <div className="reader-choice reader-preset-choice">Predefinição de cores
-      <Choice label="Predefinição de cores" value={value.colorPresets.find(item => item.ink === value.ink && item.paper === value.paper)?.name ?? ''}
+    <div className="reader-choice reader-preset-choice">Cores
+      <Choice label="Cores" dialogClassName="reader-colors" header={<div className="preset-colors">
+          <ColorChoice label="Página" buttonText="Página" value={value.paper} onChange={paper => change('paper', paper)}/>
+          <ColorChoice label="Texto" buttonText="Texto" value={value.ink} onChange={ink => change('ink', ink)}/>
+        </div>} value={value.colorPresets.find(item => item.ink === value.ink && item.paper === value.paper)?.name ?? ''}
         placeholder="Personalizada" options={value.colorPresets.map(item => ({
           value: item.name,
           label: item.name,
@@ -48,7 +52,7 @@ export function Appearance({ value, onChange, onCreatePreset }: Props) {
           const preset = value.colorPresets.find(item => item.name === name)
           if (preset) onChange({ ...value, ink: preset.ink, paper: preset.paper })
         }}/>
-    </div>}
+    </div>
     <div className="reader-choice">Fonte<Choice label="Fonte" value={value.family} options={fonts} onChange={next => change('family', next)}
       action={{ label: 'Importar fonte', run: () => void addFont() }}/>
       {fontError && <p className="reader-font-error" role="alert">{fontError}</p>}</div>

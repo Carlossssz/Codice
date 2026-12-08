@@ -30,6 +30,7 @@ class MainActivity : TauriActivity() {
   private var readerWebView: WebView? = null
   // Replies reach the page through the channel it opened with "ready".
   private val google = GoogleAccount(this) { message -> runOnUiThread { channel?.postMessage(message) } }
+  private val updater by lazy { AppUpdater(this) { message -> channel?.postMessage(message) } }
 
   // WebView consumes selection-handle touches before its documents receive pointer events.
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -92,6 +93,12 @@ class MainActivity : TauriActivity() {
     if (savedInstanceState == null) acceptReadIntent(intent)
   }
 
+  override fun onResume() {
+    super.onResume()
+    // Back from the settings that allow the app to install its update.
+    if (AppUpdater.active != null) updater.resumed()
+  }
+
   override fun onSaveInstanceState(state: Bundle) {
     state.putStringArrayList("pendingReads", ArrayList(pendingReads))
     super.onSaveInstanceState(state)
@@ -134,6 +141,10 @@ class MainActivity : TauriActivity() {
       if (mainFrame) when (message.data) {
         "ready" -> { channel = reply; deliver() }
         "refresh" -> CoverWidgets.refresh(this)
+        "widget-plain", "widget-wood", "widget-gold", "widget-book" -> {
+          CoverWidgets.setStyle(this, message.data!!.removePrefix("widget-"))
+          CoverWidgets.refresh(this)
+        }
         "reader-viewport" -> {
           val content = findViewById<View>(android.R.id.content)
           val cutout = ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.displayCutout())
@@ -162,6 +173,7 @@ class MainActivity : TauriActivity() {
         else -> {
           val request = message.data?.takeIf { it.startsWith("{") }?.let { runCatching { JSONObject(it) }.getOrNull() }
           if (request?.optString("kind") == "google") { channel = reply; google.handle(request) }
+          if (request?.optString("kind") == "update") { channel = reply; updater.handle(request) }
         }
       }
     }

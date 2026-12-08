@@ -14,8 +14,26 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// The key that signs the versions published as updates (scripts/release.ps1):
+// keystore.properties, kept out of git, names it. Updates must keep the key
+// of the installed app, or Android refuses them.
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+
 android {
     compileSdk = 36
+    signingConfigs {
+        if (keystoreProperties.getProperty("storeFile") != null) create("release") {
+            storeFile = file(keystoreProperties.getProperty("storeFile"))
+            storePassword = keystoreProperties.getProperty("storePassword")
+            keyAlias = keystoreProperties.getProperty("keyAlias")
+            keyPassword = keystoreProperties.getProperty("keyPassword")
+        }
+    }
     namespace = "br.com.leitorepub.app"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
@@ -39,6 +57,7 @@ android {
             }
         }
         getByName("release") {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             optimization {
                enable = true
             }

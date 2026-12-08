@@ -6,6 +6,26 @@ import { openingAnimation, setOpeningAnimation } from "../reader/portalSetting";
 import { builtinFonts, deleteFont, importFont, pickFontFile, useUserFonts } from "../reader/fonts";
 import { loadLibrary, updateBookDetails, updateLibrary, type BookDetails, type ReadingStatus, type ViewOptions } from "./libraryState";
 import { PullToRefresh } from "./PullToRefresh";
+import { setWidgetStyle, widgetsAvailable, widgetStyle, type WidgetStyle } from "./android";
+import { checkForUpdate, installUpdate, UpdateDialog, updatesAvailable, updateSummary, useAppUpdate, useInstalledVersion } from "./UpdateDialog";
+import { watchForUpdates } from "./updates";
+
+const separateKey = "codice.separateRemote";
+/** Whether books only in Google Drive come last, grey, under their own
+ * marker (the default), or mixed with the others. Kept on the device. */
+function separateRemote() {
+  try { return localStorage.getItem(separateKey) !== "off"; } catch { return true; }
+}
+function setSeparateRemote(on: boolean) {
+  try { localStorage.setItem(separateKey, on ? "on" : "off"); } catch { /* the default stays */ }
+}
+
+const widgetStyles: { style: WidgetStyle; label: string; detail: string }[] = [
+  { style: "plain", label: "Sem moldura", detail: "A capa inteira, com cantos arredondados" },
+  { style: "wood", label: "Moldura de quadro", detail: "Madeira escura e filete dourado" },
+  { style: "gold", label: "Borda dourada", detail: "Só o filete dourado, cantos retos" },
+  { style: "book", label: "Livro", detail: "O livro em pé, com a lombada e o título" },
+];
 
 const AppearancePresets = lazy(() => import("../reader/AppearancePresets").then(module => ({ default: module.AppearancePresets })));
 
@@ -35,11 +55,13 @@ const icons = {
   back: "M20 12H4m6-6-6 6 6 6",
   forward: "m9 5 7 7-7 7",
   font: "M4 7V5h16v2M12 5v14M9 19h6",
+  widget: "M5 3h14v18H5ZM8 6h8v12H8Z",
   openBook: "M2 5c3-1.3 6.5-1.3 10 1 3.5-2.3 7-2.3 10-1v14c-3-1.3-6.5-1.3-10 1-3.5-2.3-7-2.3-10-1ZM12 6v14",
   cloud: "M7 18a5 5 0 0 1-.6-10A6.5 6.5 0 0 1 19 9.5a4.3 4.3 0 0 1-.5 8.5Z",
   cloudDown: "M7 18a5 5 0 0 1-.6-10A6.5 6.5 0 0 1 19 9.5a4.3 4.3 0 0 1-.5 8.5M12 11v8m-3-3 3 3 3-3",
   cloudOff: "M7 18a5 5 0 0 1-.6-10A6.5 6.5 0 0 1 19 9.5a4.3 4.3 0 0 1-.5 8.5ZM3 3l18 18",
   account: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4.5a3 3 0 1 1 0 6 3 3 0 0 1 0-6ZM6.5 18a6.3 6.3 0 0 1 11 0",
+  update: "M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5M12 8v5l3 2",
   appearance: "M12 3a9 9 0 1 0 9 9c0-1.1-.9-2-2-2h-2a1.5 1.5 0 0 1-1-2.6l.8-.8A2 2 0 0 0 15.4 3H12ZM7 12h.01M9 7.5h.01M13 6.5h.01M8 16.5h.01",
 } as const;
 
@@ -107,6 +129,9 @@ export default function Library({ books, importing, opening, status, onImport, o
   const showingSettings = section === "Configurações";
   const [fontSettings, showFontSettings] = useState(false);
   const showingFonts = showingSettings && fontSettings;
+  const [widgetSettings, showWidgetSettings] = useState(false);
+  const showingWidget = showingSettings && widgetSettings;
+  const [chosenWidget, setChosenWidget] = useState<WidgetStyle>(widgetStyle);
   const [accountSettings, showAccountSettings] = useState(false);
   const showingAccount = showingSettings && accountSettings;
   const [accountBusy, setAccountBusy] = useState(false);
@@ -116,6 +141,10 @@ export default function Library({ books, importing, opening, status, onImport, o
   }
   const [removing, setRemoving] = useState(false);
   const [animatedOpening, setAnimatedOpening] = useState(openingAnimation);
+  const [separated, setSeparated] = useState(separateRemote);
+  const { update } = useAppUpdate();
+  const installedVersion = useInstalledVersion();
+  useEffect(() => { watchForUpdates(); }, []);
   const userFonts = useUserFonts();
   const [fontNotice, setFontNotice] = useState("");
   const [fontBusy, setFontBusy] = useState(false);
@@ -126,6 +155,8 @@ export default function Library({ books, importing, opening, status, onImport, o
     catch (cause) { setFontNotice(cause instanceof Error ? cause.message : String(cause)); }
     finally { setFontBusy(false); }
   }
+  // A cover from the library for the widget previews.
+  const sampleCover = books.find(book => book.cover && book.downloaded)?.cover ?? books.find(book => book.cover)?.cover;
   const [query, search] = useState("");
   const [filter, setFilter] = useState("Todos");
   const [details, setDetails] = useState(() => loadLibrary().books ?? {});
@@ -168,16 +199,17 @@ export default function Library({ books, importing, opening, status, onImport, o
     const direction = order === "progress-asc" ? 1 : -1;
     filtered.sort((a, b) => direction * ((details[a.id]?.progress ?? 0) - (details[b.id]?.progress ?? 0)));
   }
-  // Books only in Google Drive come last, under their own marker.
-  const local = filtered.filter(book => book.downloaded);
-  const remote = filtered.filter(book => !book.downloaded);
+  // Books only in Google Drive come last, under their own marker, unless
+  // that was turned off in Configurações.
+  const local = separated ? filtered.filter(book => book.downloaded) : filtered;
+  const remote = separated ? filtered.filter(book => !book.downloaded) : [];
   const groups = [...new Set(filtered.map(groupOf))].sort((a, b) => a.localeCompare(b, "pt"));
   const shelfClass = view.mode === "list" ? "books list" : view.mode === "gridThree" ? "books books-three" : "books";
   const card = (book: Book) => {
     const progress = details[book.id]?.progress;
     const loading = downloads[book.id];
     return <article key={book.id}>
-      <button className="book" disabled={opening} data-preview={!book.downloaded || undefined}
+      <button className="book" disabled={opening} data-preview={(separated && !book.downloaded) || undefined}
         aria-label={book.downloaded ? undefined : book.title + (loading == null ? ", no Google Drive, toque para baixar" : ", baixando " + loading + "%")} onClick={() => onOpen(book)}>
         {book.cover ? <img alt="" src={book.cover} loading="lazy"/> :
           <span className="placeholder" aria-hidden="true">{book.title.slice(0, 1)}</span>}
@@ -209,7 +241,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     } catch (e) { setError(String(e)); return false; }
   }
   function navigate(next: Section) {
-    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); setFontNotice(""); setSection(next); setGroup(""); search(""); setFilter("Todos"); drawer.current?.close();
+    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showWidgetSettings(false); setFontNotice(""); setSection(next); setGroup(""); search(""); setFilter("Todos"); drawer.current?.close();
   }
   return (
     <div className="library" onDragOver={e => e.preventDefault()} onDrop={e => {
@@ -217,19 +249,20 @@ export default function Library({ books, importing, opening, status, onImport, o
       if (!importing && !onReturnToReader) onImport(Array.from(e.dataTransfer.files));
     }}>
       <header className="topbar">
-        <button className="icon-button" aria-label={onReturnToReader ? "Voltar ao livro" : appearanceSettings || showingFonts || showingAccount ? "Voltar às configurações" :
+        <button className="icon-button" aria-label={onReturnToReader ? "Voltar ao livro" : appearanceSettings || showingFonts || showingAccount || showingWidget ? "Voltar às configurações" :
           showingSettings ? "Voltar à biblioteca" : "Abrir menu lateral"}
           onClick={() => {
             if (onReturnToReader) onReturnToReader();
             else if (appearanceSettings) showAppearanceSettings(false);
             else if (showingFonts) { showFontSettings(false); setFontNotice(""); }
             else if (showingAccount) showAccountSettings(false);
+            else if (showingWidget) showWidgetSettings(false);
             else if (showingSettings) navigate("Biblioteca");
             else drawer.current?.showModal();
           }}>
           <Icon name={showingAppearance || showingSettings ? "back" : "menu"}/>
         </button>
-        <h1>{showingAppearance ? "Cores" : showingFonts ? "Fontes" : showingAccount ? "Conta" : section}</h1>
+        <h1>{showingAppearance ? "Cores" : showingFonts ? "Fontes" : showingAccount ? "Conta" : showingWidget ? "Widget" : section}</h1>
         {!showingAppearance && !showingSettings && <button className="icon-button top-actions" aria-label="Mais opções" popoverTarget="library-import"
           onClick={e => {
             const bounds = e.currentTarget.getBoundingClientRect();
@@ -292,6 +325,24 @@ export default function Library({ books, importing, opening, status, onImport, o
             </div>
             <p className="settings-notice">Na pasta “Códice” do Drive ficam só os livros. O progresso, as citações, os marcadores e as cores das páginas são guardados numa área oculta do Drive, só do Códice, e acompanham você em outros aparelhos.</p>
           </section>
+        </div> : showingWidget ? <div className="settings">
+          <section aria-label="Aparência do widget">
+            <div className="widget-styles" role="radiogroup" aria-label="Aparência do widget">
+              {widgetStyles.map(({ style, label, detail }) => <button key={style} type="button" role="radio" aria-checked={chosenWidget === style}
+                onClick={() => { setWidgetStyle(style); setChosenWidget(style); }}>
+                <span className="widget-sample" aria-hidden="true">
+                  <span className="widget-face" data-style={style}>
+                    {style === "book" && <span className="widget-spine">{sampleCover ? <img alt="" src={sampleCover}/> : <span className="widget-blank"/>}</span>}
+                    <span className="widget-liner">
+                      {sampleCover ? <img alt="" src={sampleCover}/> : <span className="widget-blank"/>}
+                    </span>
+                  </span>
+                </span>
+                <span className="settings-label">{label}<small>{detail}</small></span>
+              </button>)}
+            </div>
+            <p className="settings-notice">Vale para todas as capas na tela inicial. Para mudar o modelo, girar ou espelhar só uma delas, segure o widget e toque em Editar.</p>
+          </section>
         </div> : showingFonts ? <div className="settings">
           <section aria-label="Fontes">
             <div className="settings-card">
@@ -326,6 +377,17 @@ export default function Library({ books, importing, opening, status, onImport, o
               </button>
             </div>
           </section>
+          {(account || books.some(book => !book.downloaded)) && <section aria-labelledby="library-settings-shelf">
+            <h2 id="library-settings-shelf">Biblioteca</h2>
+            <div className="settings-card">
+              <button className="settings-link" role="switch" aria-checked={separated}
+                onClick={() => { setSeparateRemote(!separated); setSeparated(!separated); }}>
+                <span className="settings-icon"><Icon name="cloud"/></span>
+                <span className="settings-label">Separar os não baixados<small>Livros só no Google Drive ficam no fim, em cinza</small></span>
+                <span className="settings-switch" aria-hidden="true"/>
+              </button>
+            </div>
+          </section>}
           <section aria-labelledby="library-settings-reading">
             <h2 id="library-settings-reading">Leitura</h2>
             <div className="settings-card">
@@ -347,8 +409,34 @@ export default function Library({ books, importing, opening, status, onImport, o
               </button>
             </div>
           </section>
+          {widgetsAvailable() && <section aria-labelledby="library-settings-look">
+            <h2 id="library-settings-look">Aparência</h2>
+            <div className="settings-card">
+              <button className="settings-link" onClick={() => showWidgetSettings(true)}>
+                <span className="settings-icon"><Icon name="widget"/></span>
+                <span className="settings-label">Widget da tela inicial<small>{widgetStyles.find(item => item.style === chosenWidget)?.label}</small></span>
+                <Icon name="forward"/>
+              </button>
+            </div>
+          </section>}
+          <section aria-labelledby="library-settings-about">
+            <h2 id="library-settings-about">Sobre</h2>
+            <div className="settings-card">
+              {updatesAvailable() ? <button className="settings-link" disabled={update.state === "checking" || update.state === "downloading" || update.state === "installing"}
+                onClick={() => update.state === "available" || update.state === "error" ? installUpdate() : checkForUpdate()}>
+                <span className="settings-icon"><Icon name="update"/></span>
+                <span className="settings-label">Códice {installedVersion}<small>{updateSummary(update)}</small></span>
+                {update.state === "available" || update.state === "error"
+                  ? <span className="settings-action">{update.state === "error" ? "Tentar de novo" : "Atualizar"}</span>
+                  : <span className="settings-action">Verificar</span>}
+              </button> : <div className="settings-link">
+                <span className="settings-icon"><Icon name="update"/></span>
+                <span className="settings-label">Códice {installedVersion}<small>Versão instalada</small></span>
+              </div>}
+            </div>
+          </section>
         </div> : <>
-          {account && <PullToRefresh syncing={syncing} onRefresh={onSync}/>}
+          {account && <PullToRefresh onRefresh={onSync}/>}
           <label className="library-search"><Icon name="search"/><input type="search" aria-label="Buscar na biblioteca"
             placeholder="Buscar na biblioteca" value={query} onChange={e => search(e.target.value)}/></label>
           <div className="filters">
@@ -384,6 +472,7 @@ export default function Library({ books, importing, opening, status, onImport, o
         </>}
         {error && !actions && <p role="alert">{error}</p>}
       </main>
+      <UpdateDialog/>
       {actions && <dialog className="book-sheet book-actions" aria-label={confirmDelete ? "Excluir livro" : confirmRemove ? "Remover download" : "Opções de " + actions.title}
         ref={el => { if (el && !el.open) el.showModal(); }} onCancel={e => { e.preventDefault(); if (!deleting && !removing) { if (confirmDelete) setConfirmDelete(false); else if (confirmRemove) setConfirmRemove(false); else setActions(null); } }}
         onClick={e => { if (!deleting && !removing && e.target === e.currentTarget) setActions(null); }}>

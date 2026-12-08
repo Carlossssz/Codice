@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import './portal.css'
-import { openingAnimation, rememberPaper, rememberedPaper } from './portalSetting'
+import { openingAnimation, rememberPaper, rememberedInk, rememberedPaper } from './portalSetting'
 
 // The library shows the portal while the reader's code loads, and the reader
 // shows its own until the first page is ready. Sharing the start time keeps
@@ -20,34 +20,33 @@ const finalPage = -1000
  * the paper color of the reader's appearance, while the camera slowly comes
  * closer. When the pages are ready (`leaving`), no new page starts and the
  * camera moves onto the right-hand page until it fits the screen exactly.
- * That last page carries a message in its middle, "Era uma vez…" the first
- * time a book is opened or "De volta à história" when going back to it, with
- * the book's title below, and stays a moment before the real page takes its
- * place. */
-export function BookPortal({ paper, leaving, status, error, onBack, intro = true, title = '', resumed = false }: {
+ * That last page carries the book's title in its middle and stays a moment
+ * before the real page takes its place. */
+export function BookPortal({ paper, ink, leaving, status, error, onBack, intro = true, title = '' }: {
   /** The page color; the library leaves it out and the last one used is shown. */
   paper?: string
+  /** The text color; the library leaves it out and the last one used is shown. */
+  ink?: string
   leaving: boolean
   status: string
   error: string
   onBack: () => void
   /** False when this continues the portal the library showed while the reader loaded. */
   intro?: boolean
-  /** The book's title, shown under the message on the last page. */
+  /** The book's title, shown in the middle of the last page. */
   title?: string
-  /** Whether the book was read before: "De volta à história" instead of "Era uma vez…". */
-  resumed?: boolean
 }) {
   const [animated] = useState(openingAnimation)
   const canvas = useRef<HTMLCanvasElement>(null)
   const color = paper ?? rememberedPaper()
-  const state = useRef({ leaving, paper: color, leftAt: 0, title, resumed })
+  const textColor = ink ?? (paper ? '' : rememberedInk())
+  const state = useRef({ leaving, paper: color, ink: textColor, leftAt: 0, title })
   if (leaving && !state.current.leaving) state.current.leftAt = performance.now()
   state.current.leaving = leaving
   state.current.paper = color
+  state.current.ink = textColor
   state.current.title = title
-  state.current.resumed = resumed
-  useEffect(() => { if (paper && leaving) rememberPaper(paper) }, [paper, leaving])
+  useEffect(() => { if (paper && leaving) rememberPaper(paper, ink) }, [paper, ink, leaving])
 
   // Drawn before the screen paints, so the portal never shows up empty.
   useLayoutEffect(() => {
@@ -97,7 +96,7 @@ export function BookPortal({ paper, leaving, status, error, onBack, intro = true
      * indent and a short last line, and the page number at the foot. Drawn
      * sharp enough for the camera to come close. */
     const sheet = (n: number, paper: string, ink: string) => {
-      const key = `${n % 6}:${paper}`
+      const key = `${n % 6}:${paper}:${ink}`
       const cached = sheets.get(key)
       if (cached) return cached
       const scale = ratio * 2
@@ -145,10 +144,10 @@ export function BookPortal({ paper, leaving, status, error, onBack, intro = true
       return page
     }
 
-    /** The last page: the message in the middle and the title below it. */
+    /** The last page: the book's title in the middle. */
     const finale = (paper: string, ink: string) => {
-      const { title, resumed } = state.current
-      const key = `finale:${paper}:${resumed}:${title}`
+      const { title } = state.current
+      const key = `finale:${paper}:${ink}:${title}`
       const cached = sheets.get(key)
       if (cached) return cached
       const scale = ratio * 2
@@ -163,20 +162,18 @@ export function BookPortal({ paper, leaving, status, error, onBack, intro = true
       g.textAlign = 'center'
       g.textBaseline = 'middle'
       const serif = "Gelasio, Georgia, 'Noto Serif', serif"
-      const big = pw * 0.1
-      g.font = `italic ${big}px ${serif}`
-      g.fillText(resumed ? 'De volta à história' : 'Era uma vez…', pw / 2, ph * 0.45, pw * 0.86)
-      // A small ornament between the message and the title.
-      g.fillRect(pw / 2 - pw * 0.06, ph * 0.45 + big * 0.95, pw * 0.12, Math.max(0.6, pw * 0.003))
-      const small = pw * 0.048
-      g.font = `${small}px ${serif}`
+      // Only the title, in the middle of the page, on up to four lines.
+      const size = pw * 0.08
+      g.font = `italic ${size}px ${serif}`
       const lines: string[] = []
-      for (const part of title.trim().toUpperCase().split(/s+/).filter(Boolean)) {
+      for (const part of title.trim().split(/s+/).filter(Boolean)) {
         const line = lines.length ? lines[lines.length - 1] + ' ' + part : part
-        if (lines.length && g.measureText(line).width <= pw * 0.72) lines[lines.length - 1] = line
+        if (lines.length && g.measureText(line).width <= pw * 0.76) lines[lines.length - 1] = line
         else lines.push(part)
       }
-      lines.slice(0, 3).forEach((line, i) => g.fillText(line, pw / 2, ph * 0.45 + big * 1.7 + i * small * 1.5, pw * 0.8))
+      const shown = lines.slice(0, 4)
+      const gap = size * 1.3
+      shown.forEach((line, i) => g.fillText(line, pw / 2, ph * 0.45 + (i - (shown.length - 1) / 2) * gap, pw * 0.84))
       sheets.set(key, page)
       return page
     }
@@ -184,7 +181,7 @@ export function BookPortal({ paper, leaving, status, error, onBack, intro = true
     let frame = 0
     const paint = (now: number) => {
       const age = (now - openedAt) / 1000
-      const { leaving: out, leftAt, paper } = state.current
+      const { leaving: out, leftAt, paper, ink: chosen } = state.current
       const exit = out ? Math.min(1, (now - leftAt) / exitTime) : 0
       // No new page starts turning once the book is ready.
       const clock = still ? 0 : age
@@ -192,7 +189,8 @@ export function BookPortal({ paper, leaving, status, error, onBack, intro = true
       const started = Math.floor(Math.min(clock, stop) / interval)
       const [pr, pg, pb] = rgb(paper)
       const light = (pr * 0.3 + pg * 0.59 + pb * 0.11) > 128
-      const ink = light ? 'rgba(35, 26, 18, 0.85)' : 'rgba(240, 232, 215, 0.82)'
+      // The reader's text color; before one is known, a dark or light ink.
+      const ink = chosen || (light ? 'rgba(35, 26, 18, 0.85)' : 'rgba(240, 232, 215, 0.82)')
       const tone = (k: number) => `rgb(${Math.round(pr * k)}, ${Math.round(pg * k)}, ${Math.round(pb * k)})`
 
       // The camera: it comes slowly closer while the pages turn, and at the

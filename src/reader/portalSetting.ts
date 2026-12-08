@@ -18,6 +18,16 @@ export function rememberedPaper(): string {
   try { return localStorage.getItem(paperKey) || '#f3ead8' } catch { return '#f3ead8' }
 }
 
-export function rememberPaper(paper: string) {
-  try { localStorage.setItem(paperKey, paper) } catch { /* only a nicer first frame is lost */ }
+const inkKey = 'codice.openingInk'
+
+/** The text color of the last book opened; empty before any was kept. */
+export function rememberedInk(): string {
+  try { return localStorage.getItem(inkKey) || '' } catch { return '' }
+}
+
+export function rememberPaper(paper: string, ink?: string) {
+  try {
+    localStorage.setItem(paperKey, paper)
+    if (ink) localStorage.setItem(inkKey, ink)
+  } catch { /* only a nicer first frame is lost */ }
 }

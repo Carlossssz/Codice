@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { defaults, type Preferences } from './engine'
+import { rememberPaper } from './portalSetting'
 
 let pendingWrite: Promise<void> = Promise.resolve()
 
@@ -40,6 +41,8 @@ export async function loadPreferences(): Promise<Preferences> {
 }
 
 export function savePreferences(prefs: Preferences) {
+  // The opening animation shows the new colors from the next book on.
+  rememberPaper(prefs.paper, prefs.ink)
   if (!isTauri()) return Promise.resolve()
   const operation = pendingWrite.then(() => invoke<void>('set_preferences', { json: JSON.stringify(prefs) }))
   // Keep the queue usable after an error. The caller reports the original rejection.

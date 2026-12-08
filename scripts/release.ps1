@@ -1,0 +1,59 @@
+﻿# Publica uma versão do Códice para Android como atualização do app.
+#
+#   .\scripts\release.ps1 0.2.0            # muda a versão, compila e publica
+#   .\scripts\release.ps1 0.2.0 -NoPublish # só muda a versão e compila
+#
+# As novidades ficam em docs/releases/<versão>.md: é o texto da janela
+# "Nova versão" no app (linhas com "- " viram itens). O APK é assinado com a
+# chave de src-tauri/gen/android/keystore.properties, a mesma do app
+# instalado, e vai para um GitHub Release "v<versão>", que o app consulta.
+# Publicar exige o GitHub CLI autenticado (gh auth login).
+param(
+  [Parameter(Mandatory = $true)][string]$Version,
+  [switch]$NoPublish
+)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+Set-Location $root
+
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Versão inválida: $Version (use 1.2.3)" }
+$notes = Join-Path $root "docs/releases/$Version.md"
+if (-not (Test-Path $notes)) { throw "Faltam as novidades em docs/releases/$Version.md" }
+if (-not (Test-Path (Join-Path $root 'src-tauri/gen/android/keystore.properties'))) {
+  throw 'Falta src-tauri/gen/android/keystore.properties (a chave que assina as atualizações).'
+}
+if (-not $NoPublish -and -not (Get-Command gh -ErrorAction SilentlyContinue)) {
+  throw 'O GitHub CLI não está instalado: winget install GitHub.cli e depois gh auth login.'
+}
+
+function Set-Version([string]$file) {
+  $path = Join-Path $root $file
+  $text = [IO.File]::ReadAllText($path)
+  $changed = [regex]::new('"version":\s*"[^"]*"').Replace($text, "`"version`": `"$Version`"", 1)
+  [IO.File]::WriteAllText($path, $changed, (New-Object Text.UTF8Encoding $false))
+}
+Set-Version 'src-tauri/tauri.conf.json'
+Set-Version 'package.json'
+
+# O PowerShell 5.1 trata o stderr de programas como erro: só o código de saída vale.
+$ErrorActionPreference = 'Continue'
+npm run tauri -- android build --apk --target aarch64
+$ErrorActionPreference = 'Stop'
+if ($LASTEXITCODE -ne 0) { throw 'A compilação falhou.' }
+
+$built = Join-Path $root 'src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk'
+if (-not (Test-Path $built)) { throw "APK não encontrado: $built" }
+$out = Join-Path $root 'src-tauri/gen/android/app/build/outputs/release'
+New-Item -ItemType Directory -Force $out | Out-Null
+# Nomes fixos: o app baixa releases/download/v<versão>/codice.apk e notes.md.
+$apk = Join-Path $out "codice.apk"
+Copy-Item $built $apk -Force
+$notesAsset = Join-Path $out "notes.md"
+Copy-Item $notes $notesAsset -Force
+Write-Host "APK: $apk"
+
+if ($NoPublish) { return }
+$ErrorActionPreference = 'Continue'
+gh release create "v$Version" $apk $notesAsset --repo Carlossssz/Codice --title "Códice $Version" --notes-file $notes
+if ($LASTEXITCODE -ne 0) { throw 'O GitHub Release não foi criado.' }
+Write-Host "Publicado: v$Version"
