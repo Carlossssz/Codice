@@ -189,9 +189,8 @@ internal object CoverWidgets {
             val name = title(context, id)
             views.setContentDescription(R.id.book_cover, name)
             val (width, height, margin) = size(context, widget)
-            val bookMargin = margin - (margin * MIUI_RADIUS_DP / launcherRadiusDp(context)).toInt()
             framed(it, width, height, margin, style(context, widget), rotation(context, widget), mirrored(context, widget), name,
-                spineColor(context, id), spineText(context, id), rounded(context, widget), ribbonColor(context, id), bookMargin).also { _ -> it.recycle() }
+                spineColor(context, id), spineText(context, id), rounded(context, widget), ribbonColor(context, id)).also { _ -> it.recycle() }
         }
         val action = if (image != null) {
             views.setImageViewBitmap(R.id.book_cover, image)
@@ -253,10 +252,11 @@ internal object CoverWidgets {
     }
 
     private fun framed(cover: Bitmap, fullWidth: Int, fullHeight: Int, frameMargin: Int, style: String, rotation: Int, mirror: Boolean, title: String = "", spine: Int? = null, ink: Int? = null,
-                       round: Boolean = style == "plain", ribbon: Int? = null, bookMargin: Int = 0): Bitmap {
-        // The book drawn as an object fits MIUI's arc with no margin; launchers
-        // that cut deeper get the difference, so its corners are not clipped.
-        if (style == "book") return book(cover, fullWidth, fullHeight, maxOf(0, bookMargin), rotation, mirror, title, spine, ink)
+                       round: Boolean = style == "plain", ribbon: Int? = null): Bitmap {
+        // The book drawn as an object is shrunk only as far as its corners
+        // need to stay inside the launcher's arc (the frame margin is 5/14.5
+        // of that radius, see size()).
+        if (style == "book") return book(cover, fullWidth, fullHeight, frameMargin * MIUI_RADIUS_DP / 5f, rotation, mirror, title, spine, ink)
         val out = Bitmap.createBitmap(fullWidth, fullHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val plain = style == "plain"
@@ -374,13 +374,13 @@ internal object CoverWidgets {
      * sits in the middle of the widget; the rest stays transparent. The
      * spine has no picture of its own: it takes the color of the cover's
      * left edge and the book's title. */
-    private fun book(cover: Bitmap, fullWidth: Int, fullHeight: Int, margin: Int, rotation: Int, mirror: Boolean, title: String, spine: Int?, ink: Int?): Bitmap {
+    private fun book(cover: Bitmap, fullWidth: Int, fullHeight: Int, corner: Float, rotation: Int, mirror: Boolean, title: String, spine: Int?, ink: Int?): Bitmap {
         val out = Bitmap.createBitmap(fullWidth, fullHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val sideways = rotation == 90 || rotation == 270
-        val boxW = (if (sideways) fullHeight else fullWidth) - 2f * margin
-        val boxH = (if (sideways) fullWidth else fullHeight) - 2f * margin
+        val boxW = (if (sideways) fullHeight else fullWidth).toFloat()
+        val boxH = (if (sideways) fullWidth else fullHeight).toFloat()
 
         // The book is a box seen in perspective, so all its edges agree: turned
         // to show the spine on the left and tipped to show a little of the top.
@@ -422,14 +422,31 @@ internal object CoverWidgets {
         // Just enough room for the shadow, mostly below and to the right, so
         // the book fills the widget.
         val padLeft = 0.012f; val padRight = 0.022f; val padTop = 0.006f; val padBottom = 0.034f
-        val k = minOf(boxW / (bookW + padLeft + padRight), boxH / (bookH + padTop + padBottom))
-        val place = android.graphics.Matrix().apply {
+        fun placed(k: Float) = android.graphics.Matrix().apply {
             preTranslate(fullWidth / 2f, fullHeight / 2f)
             preRotate(rotation.toFloat())
             if (mirror) preScale(-1f, 1f)
             preScale(k, k)
             preTranslate(-(xs.max() + padRight + xs.min() - padLeft) / 2, -(ys.max() + padBottom + ys.min() - padTop) / 2)
         }
+        // When the widget has nearly the book's shape (the smallest size), the
+        // book's corners land where the launcher rounds the widget's and get
+        // cut. The book is made just small enough for every corner to clear
+        // the arc; elsewhere it keeps filling the widget.
+        fun clear(m: android.graphics.Matrix): Boolean {
+            val points = all.copyOf().also { m.mapPoints(it) }
+            val r = corner + 1f
+            for (i in points.indices step 2) {
+                val dx = maxOf(r - points[i], points[i] - (fullWidth - r), 0f)
+                val dy = maxOf(r - points[i + 1], points[i + 1] - (fullHeight - r), 0f)
+                if (dx > 0f && dy > 0f && dx * dx + dy * dy > corner * corner) return false
+            }
+            return true
+        }
+        val fill = minOf(boxW / (bookW + padLeft + padRight), boxH / (bookH + padTop + padBottom))
+        var k = fill
+        while (k > fill * 0.6f && !clear(placed(k))) k *= 0.99f
+        val place = placed(k)
         val hinge = coverPoints[0] // where the spine meets the cover
         val right = coverPoints[2]
         fun quad(vararg p: Float) = Path().apply {

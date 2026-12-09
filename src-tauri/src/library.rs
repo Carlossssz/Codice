@@ -236,14 +236,35 @@ impl Library {
             include_str!("../migrations/009_drive_reading.sql"),
             include_str!("../migrations/010_finished_at.sql"),
             include_str!("../migrations/011_collections_sync.sql"),
+            include_str!("../migrations/012_friends.sql"),
+            include_str!("../migrations/013_friend_copies.sql"),
+            include_str!("../migrations/014_friend_nicknames.sql"),
+            include_str!("../migrations/015_friend_invites.sql"),
+            include_str!("../migrations/016_friend_removed_at.sql"),
+            include_str!("../migrations/017_friend_changes.sql"),
+            include_str!("../migrations/018_drive_feed.sql"),
+            include_str!("../migrations/019_friend_lost.sql"),
+            include_str!("../migrations/020_no_friends.sql"),
         ];
         if version as usize > migrations.len() {
             return Err("Esta biblioteca requer uma versão mais recente do leitor.".into());
         }
+        // Friends' books read here (test builds with Amigos): migration 20
+        // removes them from the catalog, and their files go below.
+        let friend_copies: Vec<String> = if (13..20).contains(&version) {
+            let mut query = db.prepare("SELECT id FROM books WHERE friend IS NOT NULL").map_err(err)?;
+            let rows = query.query_map([], |r| r.get(0)).map_err(err)?;
+            rows.collect::<rusqlite::Result<_>>().map_err(err)?
+        } else {
+            Vec::new()
+        };
         for script in migrations.into_iter().skip(version as usize) {
             let tx = db.transaction().map_err(err)?;
             tx.execute_batch(script).map_err(err)?;
             tx.commit().map_err(err)?;
+        }
+        for id in friend_copies.iter().filter(|id| valid_id(id).is_ok()) {
+            let _ = fs::remove_file(books.join(format!("{id}.epub")));
         }
         // If the app closed during deletion, the catalog decides whether
         // to restore the staged copy or finish removing it.

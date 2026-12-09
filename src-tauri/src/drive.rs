@@ -1,4 +1,4 @@
-//! Books kept in the user's Google Drive.
+﻿//! Books kept in the user's Google Drive.
 //!
 //! Drive shows a folder "Códice" with one EPUB per book, and nothing else.
 //! Everything else of a book goes to the app's hidden Drive folder
@@ -22,21 +22,22 @@ use std::{
 use tauri::{ipc::Channel, Manager, State};
 use tempfile::NamedTempFile;
 
-use crate::{archive, drive_data as data, library::Library};
+use crate::{archive, drive_data as data, feed, library::Library};
 
-type Result<T> = std::result::Result<T, String>;
+pub(crate) type Result<T> = std::result::Result<T, String>;
 
-const API: &str = "https://www.googleapis.com/drive/v3/files";
-const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3/files";
+pub(crate) const API: &str = "https://www.googleapis.com/drive/v3/files";
+pub(crate) const UPLOAD: &str = "https://www.googleapis.com/upload/drive/v3/files";
 const FOLDER: &str = "application/vnd.google-apps.folder";
 /// The app's hidden Drive folder.
 const HIDDEN: &str = "appDataFolder";
 /// Errors that a new access token can fix start with this prefix; the app
 /// asks the device for another token and tries once more.
-const AUTH: &str = "auth:";
+pub(crate) const AUTH: &str = "auth:";
 
 /// Only one sync or transfer of the library runs at a time.
 pub struct Drive {
+    pub(crate)
     busy: Mutex<()>,
 }
 
@@ -56,7 +57,7 @@ fn agent() -> ureq::Agent {
         .build()
 }
 
-fn valid_id(id: &str) -> Result<()> {
+pub(crate) fn valid_id(id: &str) -> Result<()> {
     if id.len() == 64 && id.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
         Ok(())
     } else {
@@ -64,7 +65,7 @@ fn valid_id(id: &str) -> Result<()> {
     }
 }
 
-fn check_account(account: &str) -> Result<()> {
+pub(crate) fn check_account(account: &str) -> Result<()> {
     if account.is_empty() || account.len() > 320 || !account.contains('@') || account.chars().any(char::is_control) {
         return Err("Conta Google inválida.".into());
     }
@@ -78,7 +79,7 @@ fn check_token(token: &str) -> Result<()> {
     Ok(())
 }
 
-fn http_error(error: ureq::Error) -> String {
+pub(crate) fn http_error(error: ureq::Error) -> String {
     match error {
         ureq::Error::Status(401, _) => format!("{AUTH} a sessão do Google expirou."),
         ureq::Error::Status(403, response) => {
@@ -101,8 +102,10 @@ struct RemoteFile {
     id: String,
     #[serde(default, rename = "appProperties")]
     properties: HashMap<String, String>,
-    /// Drive counts up a file's version at every change of its content.
-    #[serde(default)]
+    /// The checksum of the file's content, which tells whether it changed.
+    /// (Drive's version is no good for this: it counts up once more right
+    /// after an upload, so a file this device wrote would look changed.)
+    #[serde(default, rename = "md5Checksum")]
     version: Option<String>,
 }
 
@@ -115,9 +118,11 @@ struct FileList {
 }
 
 #[derive(Deserialize)]
-struct Created {
+pub(crate) struct Created {
+    pub(crate)
     id: String,
-    #[serde(default)]
+    /// The content's checksum (see RemoteFile).
+    #[serde(default, rename = "md5Checksum")]
     version: Option<String>,
 }
 
@@ -137,20 +142,20 @@ struct BookData {
     cover: Option<String>,
 }
 
-struct Client {
+pub(crate) struct Client {
     agent: ureq::Agent,
     bearer: String,
 }
 
 impl Client {
-    fn new(token: &str) -> Result<Self> {
+    pub(crate) fn new(token: &str) -> Result<Self> {
         check_token(token)?;
         Ok(Self { agent: agent(), bearer: format!("Bearer {token}") })
     }
-    fn get(&self, url: &str) -> ureq::Request {
+    pub(crate) fn get(&self, url: &str) -> ureq::Request {
         self.agent.get(url).set("Authorization", &self.bearer)
     }
-    fn request(&self, method: &str, url: &str) -> ureq::Request {
+    pub(crate) fn request(&self, method: &str, url: &str) -> ureq::Request {
         self.agent.request(method, url).set("Authorization", &self.bearer)
     }
 
@@ -164,7 +169,7 @@ impl Client {
                 .append_pair("q", query)
                 .append_pair("spaces", space)
                 .append_pair("pageSize", "1000")
-                .append_pair("fields", "nextPageToken,files(id,appProperties,version)");
+                .append_pair("fields", "nextPageToken,files(id,appProperties,md5Checksum)");
             if let Some(token) = &page {
                 url.query_pairs_mut().append_pair("pageToken", token);
             }
@@ -201,9 +206,9 @@ impl Client {
     }
 
     /// Uploads a new file in one resumable session.
-    fn upload(&self, metadata: serde_json::Value, mime: &str, body: impl Read, size: u64) -> Result<Created> {
+    pub(crate) fn upload(&self, metadata: serde_json::Value, mime: &str, body: impl Read, size: u64) -> Result<Created> {
         let started = self
-            .request("POST", &format!("{UPLOAD}?uploadType=resumable&fields=id,version"))
+            .request("POST", &format!("{UPLOAD}?uploadType=resumable&fields=id,md5Checksum"))
             .set("X-Upload-Content-Type", mime)
             .set("X-Upload-Content-Length", &size.to_string())
             .send_json(metadata)
@@ -221,10 +226,10 @@ impl Client {
         Ok(created)
     }
 
-    /// Replaces a file's content and returns its new version.
-    fn replace(&self, id: &str, mime: &str, bytes: &[u8]) -> Result<Option<String>> {
+    /// Replaces a file's content and returns its new checksum.
+    pub(crate) fn replace(&self, id: &str, mime: &str, bytes: &[u8]) -> Result<Option<String>> {
         let replaced: Created = self
-            .request("PATCH", &format!("{UPLOAD}/{id}?uploadType=media&fields=id,version"))
+            .request("PATCH", &format!("{UPLOAD}/{id}?uploadType=media&fields=id,md5Checksum"))
             .set("Content-Type", mime)
             .send_bytes(bytes)
             .map_err(http_error)?
@@ -233,12 +238,42 @@ impl Client {
         Ok(replaced.version)
     }
 
-    fn download(&self, id: &str) -> Result<ureq::Response> {
+    pub(crate) fn download(&self, id: &str) -> Result<ureq::Response> {
         self.get(&format!("{API}/{id}?alt=media")).call().map_err(http_error)
     }
 
     /// A small JSON file of the app.
-    fn fetch<T: DeserializeOwned>(&self, id: &str) -> Result<T> {
+    /// Like `list`, asking Drive for the given fields of each file.
+    pub(crate) fn list_values(&self, query: &str, fields: &str) -> Result<Vec<serde_json::Value>> {
+        self.list_values_in("drive", query, fields)
+    }
+
+    /// `list_values` in a given space: "drive", or "appDataFolder" for the hidden files.
+    pub(crate) fn list_values_in(&self, space: &str, query: &str, fields: &str) -> Result<Vec<serde_json::Value>> {
+        let mut files = Vec::new();
+        let mut page: Option<String> = None;
+        loop {
+            let mut url = url::Url::parse(API).map_err(|e| e.to_string())?;
+            url.query_pairs_mut()
+                .append_pair("q", query)
+                .append_pair("spaces", space)
+                .append_pair("pageSize", "1000")
+                .append_pair("fields", &format!("nextPageToken,files({fields})"));
+            if let Some(token) = &page {
+                url.query_pairs_mut().append_pair("pageToken", token);
+            }
+            let mut list: serde_json::Value = self.get(url.as_str()).call().map_err(http_error)?.into_json().map_err(|e| e.to_string())?;
+            if let Some(found) = list["files"].as_array_mut() {
+                files.append(found);
+            }
+            match list["nextPageToken"].as_str() {
+                Some(next) if !next.is_empty() => page = Some(next.to_string()),
+                _ => return Ok(files),
+            }
+        }
+    }
+
+    pub(crate) fn fetch<T: DeserializeOwned>(&self, id: &str) -> Result<T> {
         let mut bytes = Vec::new();
         self.download(id)?.into_reader().take(16 << 20).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
         serde_json::from_slice(&bytes).map_err(|e| e.to_string())
@@ -261,14 +296,17 @@ impl Client {
     }
 }
 
-/// The visible folder "Códice", found or made on the first sync and checked
-/// again on each one.
-fn folder(client: &Client, library: &Library, account: &str) -> Result<String> {
+/// The visible folder "Códice", found or made on the first sync; `trust`: the saved one is taken without asking Drive,
+/// because the feed of changes was just read and would have said it was gone.
+pub(crate) fn folder_known(client: &Client, library: &Library, account: &str, trust: bool) -> Result<String> {
     let saved: Option<Option<String>> = library
         .db()?
         .query_row("SELECT folder_id FROM cloud WHERE singleton=1 AND account=?1", [account], |r| r.get(0))
         .optional()
         .map_err(|e| e.to_string())?;
+    if let (Some(Some(folder)), true) = (&saved, trust) {
+        return Ok(folder.clone());
+    }
     if let Some(Some(folder)) = &saved {
         let alive = match client.get(&format!("{API}/{folder}?fields=trashed")).call() {
             Ok(response) => {
@@ -457,7 +495,7 @@ pub struct SyncReport {
     /// Collections came from another device.
     collections: bool,
     removed: usize,
-    failed: Vec<String>,
+    pub(crate) failed: Vec<String>,
 }
 
 /// The hidden files on Drive, by name ("<book>.details", "<book>.state",
@@ -522,9 +560,31 @@ fn put(client: &Client, library: &Library, account: &str, hidden: &mut Hidden, n
     Ok(())
 }
 
+/// Runs `work` on each item, up to six at a time (each one waits mostly on
+/// Drive), and returns the results in the items' order.
+fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::with_capacity(items.len()));
+    std::thread::scope(|scope| {
+        for _ in 0..items.len().min(6) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(item) = items.get(index) else { break };
+                let result = work(item);
+                if let Ok(mut results) = results.lock() {
+                    results.push((index, result));
+                }
+            });
+        }
+    });
+    let mut results = results.into_inner().unwrap_or_default();
+    results.sort_by_key(|(index, _)| *index);
+    results.into_iter().map(|(_, result)| result).collect()
+}
+
 /// What went wrong with one book: an expired token stops the sync, anything
 /// else is reported and the next book goes on.
-fn note(report: &mut SyncReport, title: &str, result: Result<()>) -> Result<()> {
+pub(crate) fn note(report: &mut SyncReport, title: &str, result: Result<()>) -> Result<()> {
     match result {
         Ok(()) => Ok(()),
         Err(error) if error.starts_with(AUTH) => Err(error),
@@ -548,19 +608,52 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
         return Err("A conta conectada mudou durante a sincronização.".into());
     }
     let mut report = SyncReport::default();
-    let folder = folder(&client, library, account)?;
+    // Nothing new on Drive and nothing to send: done after one request.
+    let fresh = match feed::read(&client, library, account) {
+        Ok(fresh) => fresh,
+        Err(error) if error.starts_with(AUTH) => return Err(error),
+        Err(_) => false,
+    };
+    let (stale, due) = feed::stale(library, account)?;
+    let leftovers: bool = library
+        .db()?
+        .query_row("SELECT leftovers FROM cloud WHERE singleton=1", [], |r| r.get::<_, i64>(0))
+        .map_err(|e| e.to_string())?
+        != 0;
+    if fresh && stale == 0 && !due && !leftovers && !pending(library)? {
+        return Ok(report);
+    }
+    let folder = folder_known(&client, library, account, fresh)?;
     trash_pending(&client, library, account)?;
 
-    // What Drive holds: the EPUBs by the book's content hash, and the hidden files.
+    // What Drive holds, asked at once: the EPUBs by the book's content hash,
+    // and the hidden files.
+    let books_query = format!("'{folder}' in parents and trashed=false and appProperties has {{ key='codice' and value='book' }}");
+    let epub_fields = if leftovers { "id,appProperties,permissions(id,role)" } else { "id,appProperties" };
+    let (epub_files, hidden_files) = std::thread::scope(|scope| {
+        let epubs = scope.spawn(|| client.list_values(&books_query, epub_fields));
+        let hidden = scope.spawn(|| client.list("trashed=false", HIDDEN));
+        let join = |error: Box<dyn std::any::Any + Send>| format!("Falha na sincronização: {error:?}");
+        (epubs.join().map_err(join), hidden.join().map_err(join))
+    });
+    let (epub_files, hidden_files) = (epub_files??, hidden_files??);
     let mut remote_books: HashMap<String, String> = HashMap::new();
-    for file in client.list(&format!("'{folder}' in parents and trashed=false and appProperties has {{ key='codice' and value='book' }}"), "drive")? {
-        if let Some(sha) = file.properties.get("sha").filter(|sha| valid_id(sha).is_ok()) {
-            remote_books.entry(sha.clone()).or_insert(file.id);
+    for file in &epub_files {
+        let (Some(id), Some(sha)) = (file["id"].as_str(), file["appProperties"]["sha"].as_str()) else { continue };
+        if valid_id(sha).is_ok() {
+            remote_books.entry(sha.to_string()).or_insert_with(|| id.to_string());
         }
+    }
+    if leftovers {
+        let result = remove_friends(&client, &folder, &epub_files, &hidden_files);
+        if result.is_ok() {
+            library.db()?.execute("UPDATE cloud SET leftovers=0", []).map_err(|e| e.to_string())?;
+        }
+        note(&mut report, "Amigos", result)?;
     }
     let mut hidden: Hidden = HashMap::new();
     let mut hidden_books: Vec<(String, String)> = Vec::new();
-    for file in client.list("trashed=false", HIDDEN)? {
+    for file in hidden_files {
         if let Some((name, sha)) = hidden_name(&file) {
             if let Some(sha) = sha {
                 hidden_books.push((sha, file.id.clone()));
@@ -578,7 +671,6 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
             }
         }
     }
-
     // The EPUBs.
     let locals = local_books(library)?;
     let known_books: HashSet<String> = locals.iter().map(|book| book.id.clone()).collect();
@@ -614,16 +706,21 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
     }
 
     // On Drive but not here yet: a preview with the cover and details.
+    let mut new_books = Vec::new();
     for (sha, drive_id) in &remote_books {
         if known_books.contains(sha) {
             continue;
         }
         let name = format!("{sha}.details");
         let source = hidden.get(&name).map(|(id, version)| (id.clone(), version.clone(), true)).or_else(|| old_data.get(sha).map(|id| (id.clone(), None, false)));
-        let Some((meta_id, version, is_hidden)) = source else {
-            continue;
-        };
-        let book = match client.fetch::<BookData>(&meta_id) {
+        if let Some((meta_id, version, is_hidden)) = source {
+            new_books.push((sha, drive_id, name, meta_id, version, is_hidden));
+        }
+    }
+    let fetched = in_parallel(&new_books, |(_, _, _, meta_id, _, _)| client.fetch::<BookData>(meta_id));
+    for ((sha, drive_id, name, meta_id, version, is_hidden), fetched) in new_books.iter().zip(fetched) {
+        let (sha, drive_id, is_hidden) = (*sha, *drive_id, *is_hidden);
+        let book = match fetched {
             Ok(book) if &book.id == sha => book.clean(),
             Ok(_) => continue,
             Err(error) if error.starts_with(AUTH) => return Err(error),
@@ -641,24 +738,38 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
             )
             .map_err(|e| e.to_string())?;
         if is_hidden {
-            remember(library, account, &name, &meta_id, version.as_deref())?;
+            remember(library, account, name, meta_id, version.as_deref())?;
         }
         report.added += 1;
     }
-
-    // Everything else of each book on Drive.
-    for book in local_books(library)? {
-        if book.account.as_deref() != Some(account) || !(remote_books.contains_key(&book.id) || uploaded.contains(&book.id)) {
-            continue;
-        }
-        let result = sync_book(&client, library, account, &mut hidden, &book, &mut report);
+    // Everything else of each book on Drive, a few books at a time.
+    let books: Vec<LocalBook> = local_books(library)?
+        .into_iter()
+        .filter(|book| book.account.as_deref() == Some(account) && (remote_books.contains_key(&book.id) || uploaded.contains(&book.id)))
+        .collect();
+    let done = in_parallel(&books, |book| {
+        let mut files: Hidden = ["details", "state", "items"]
+            .iter()
+            .filter_map(|kind| {
+                let name = format!("{}.{kind}", book.id);
+                hidden.get(&name).map(|file| (name, file.clone()))
+            })
+            .collect();
+        let mut part = SyncReport::default();
+        let result = sync_book(&client, library, account, &mut files, book, &mut part);
+        (result, part, files)
+    });
+    for (book, (result, part, files)) in books.iter().zip(done) {
+        report.updated += part.updated;
+        report.reading += part.reading;
+        report.failed.extend(part.failed);
+        hidden.extend(files);
         note(&mut report, &book.title, result)?;
     }
     let result = sync_colors(&client, library, account, &mut hidden, &mut report);
     note(&mut report, "Cores", result)?;
     let result = sync_collections(&client, library, account, &mut hidden, &mut report);
     note(&mut report, "Coleções", result)?;
-
     // Files of books no longer on Drive.
     for (sha, id) in hidden_books {
         if !remote_books.contains_key(&sha) && !uploaded.contains(&sha) {
@@ -677,6 +788,9 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
             client.trash(&old)?;
             forget_old_data_folder(library, account)?;
         }
+    }
+    if report.failed.is_empty() {
+        feed::synced(library, account, stale)?;
     }
     Ok(report)
 }
@@ -822,6 +936,34 @@ fn sync_collections(client: &Client, library: &Library, account: &str, hidden: &
     Ok(())
 }
 
+/// Amigos was removed (09/12/2026). What it left in this account's Drive
+/// goes: the friends' access to the EPUBs, the catalog and the invitation
+/// (to the Drive trash) and the hidden file with the friends' names.
+fn remove_friends(client: &Client, folder: &str, epubs: &[serde_json::Value], hidden: &[RemoteFile]) -> Result<()> {
+    for file in epubs {
+        let Some(id) = file["id"].as_str() else { continue };
+        for permission in file["permissions"].as_array().into_iter().flatten() {
+            let Some(permission_id) = permission["id"].as_str() else { continue };
+            if permission["role"] != "owner" {
+                match client.request("DELETE", &format!("{API}/{id}/permissions/{permission_id}")).call() {
+                    Ok(_) | Err(ureq::Error::Status(404, _)) => {}
+                    Err(error) => return Err(http_error(error)),
+                }
+            }
+        }
+    }
+    let query = format!(
+        "'{folder}' in parents and trashed=false and (appProperties has {{ key='codice' and value='catalog' }} or appProperties has {{ key='codice' and value='invite' }})"
+    );
+    for file in client.list(&query, "drive")? {
+        client.trash(&file.id)?;
+    }
+    for file in hidden.iter().filter(|file| file.properties.get("codice").is_some_and(|kind| kind == "friends")) {
+        client.delete(&file.id)?;
+    }
+    Ok(())
+}
+
 fn upload_book(client: &Client, library: &Library, book: &LocalBook, account: &str, folder: &str) -> Result<()> {
     let path = library.book_path(&book.id);
     let file = fs::File::open(&path).map_err(|e| format!("Falha ao ler a cópia local: {e}"))?;
@@ -956,6 +1098,11 @@ pub async fn drive_sync(app: tauri::AppHandle, token: String, account: String) -
 /// app or a book syncs only when there is something to send.
 #[tauri::command]
 pub fn drive_pending(library: State<Library>) -> Result<bool> {
+    pending(&library)
+}
+
+/// Something made here that Drive does not have yet.
+pub(crate) fn pending(library: &Library) -> Result<bool> {
     library
         .db()?
         .query_row(

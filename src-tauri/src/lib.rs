@@ -2,6 +2,7 @@ mod archive;
 mod collections;
 mod drive;
 mod drive_data;
+mod feed;
 mod era;
 mod library;
 mod page_maps;
