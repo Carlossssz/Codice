@@ -115,9 +115,15 @@ class MainActivity : TauriActivity() {
       CoverWidgets.OPEN -> {
         val widget = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (!CoverWidgets.owned(this, widget)) return
-        if (CoverWidgets.style(this, widget) == "collection") {
-          // A collection's widget opens the collection in the app.
-          CoverWidgets.collection(this, widget)?.takeIf { Regex("^[A-Za-z0-9_-]{1,80}$").matches(it) }
+        if (CoverWidgets.showsCollection(this, widget)) {
+          // A collection's widget opens the collection in the app or, if so
+          // chosen in Editar, the book in front (place 1).
+          val id = CoverWidgets.collection(this, widget)
+          val front = if (CoverWidgets.collectionTap(this, widget) != "book") null
+            else CoverWidgets.collections(this).firstOrNull { it.id == id }
+              ?.let { shelf -> CoverWidgets.shownBooks(this, widget, shelf).firstOrNull { it.isNotEmpty() } }
+          if (front != null) queueRead(front)
+          else id?.takeIf { Regex("^[A-Za-z0-9_-]{1,80}$").matches(it) }
             ?.let { queueRead("""{"kind":"collection","id":"$it"}""") }
         } else CoverWidgets.book(this, widget)?.let(::queueRead)
       }

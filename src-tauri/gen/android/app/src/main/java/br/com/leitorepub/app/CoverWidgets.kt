@@ -45,12 +45,16 @@ internal object CoverWidgets {
     /** The books a collection's widget shows, by place: those chosen that are
      * still in it ("" where a place is empty), or its first three if none was
      * ever chosen. */
+    /** What a tap on a collection's widget opens: the collection ("collection",
+     * the default) or the book in front, place 1 ("book"). */
+    fun collectionTap(context: Context, widget: Int): String = prefs(context).getString("$widget.collectionTap", null) ?: "collection"
+    fun setCollectionTap(context: Context, widget: Int, tap: String) = prefs(context).edit().putString("$widget.collectionTap", tap).apply()
     fun shownBooks(context: Context, widget: Int, collection: Shelf): List<String> =
         collectionBooks(context, widget)?.map { if (it in collection.books) it else "" }?.dropLastWhile { it.isEmpty() }
             ?: collection.books.take(3)
     fun forget(context: Context, widget: Int) = prefs(context).edit()
         .remove(widget.toString()).remove("$widget.rotation").remove("$widget.mirror").remove("$widget.style").remove("$widget.collection")
-        .remove("$widget.collectionBooks")
+        .remove("$widget.collectionBooks").remove("$widget.collectionTap")
         .apply { styles.forEach { remove("$widget.round.$it") } }.apply()
     /** Whether the cover's corners are rounded, per widget and look: "plain"
      * starts rounded (as the launcher rounds widgets), "gold" square. */
@@ -79,15 +83,19 @@ internal object CoverWidgets {
      * given a look of their own in Editar take it too, except those showing a
      * collection, which is a look only Editar gives. */
     fun setStyle(context: Context, style: String) {
-        if (style !in styles || style == "collection") return
+        if (style !in styles || style in collectionStyles) return
         val prefs = prefs(context)
         prefs.edit().apply {
             putString("style", style)
-            prefs.all.filter { (key, value) -> key.endsWith(".style") && key.first().isDigit() && value != "collection" }
+            prefs.all.filter { (key, value) -> key.endsWith(".style") && key.first().isDigit() && value !in collectionStyles }
                 .keys.forEach { remove(it) }
         }.apply()
     }
-    val styles = listOf("plain", "wood", "gold", "book", "open", "collection")
+    val styles = listOf("plain", "wood", "gold", "book", "open", "collection", "collection-book")
+    /** The looks that show a collection: "collection" (Coleção poster, flat
+     * covers) and "collection-book" (Coleção livro, books as the "book" look). */
+    val collectionStyles = setOf("collection", "collection-book")
+    fun showsCollection(context: Context, widget: Int) = style(context, widget) in collectionStyles
     /** The look of one widget: its own, chosen in Editar, or else the one of
      * Configurações. */
     fun prefsStyle(context: Context, widget: Int): String? = prefs(context).getString("$widget.style", null)
@@ -271,6 +279,46 @@ internal object CoverWidgets {
         }
         return out
     }
+    /** A collection's picture in its look: the flat covers' fan or the books'. */
+    fun collectionPicture(context: Context, style: String, books: List<String>, width: Int, height: Int): Bitmap =
+        if (style == "collection-book") bookFan(context, books, width, height)
+        else fanCovers(context, books).let { covers -> fan(covers, width, height).also { covers.forEach { it?.recycle() } } }
+
+    /** The "collection-book" look: the fan of [fan], each cover drawn as the
+     * "book" look draws it (with its spine and shadow), the first in front,
+     * the second and third behind, turned and darker. */
+    fun bookFan(context: Context, books: List<String>, fullWidth: Int, fullHeight: Int): Bitmap {
+        val out = Bitmap.createBitmap(fullWidth, fullHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val w = minOf(fullWidth / 2.0f, fullHeight / 1.64f) * 0.96f
+        val boxW = (w * 1.3f).toInt().coerceAtLeast(1); val boxH = (w * 1.75f).toInt().coerceAtLeast(1)
+        val cx = fullWidth / 2f; val cy = fullHeight / 2f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val dim = Paint(paint).apply { colorFilter = android.graphics.LightingColorFilter(0xFFCCCCCC.toInt(), 0) }
+        val shown = books.take(3).ifEmpty { listOf("") }
+        for ((index, sideways) in listOf(2 to 1f, 1 to -1f, 0 to 0f)) {
+            if (index >= shown.size) continue
+            val id = shown[index]
+            val cover = (if (id.isEmpty()) null else cover(context, id)) ?: blankCover()
+            val drawn = book(cover, boxW, boxH, 0f, 0, false, if (id.isEmpty()) "" else title(context, id),
+                if (id.isEmpty()) null else spineColor(context, id), if (id.isEmpty()) null else spineText(context, id))
+            cover.recycle()
+            canvas.save()
+            canvas.translate(cx + sideways * w * 0.46f, cy)
+            if (sideways != 0f) { canvas.rotate(10f * sideways); canvas.scale(0.92f, 0.92f) }
+            canvas.drawBitmap(drawn, -boxW / 2f, -boxH / 2f, if (sideways != 0f) dim else paint)
+            canvas.restore()
+            drawn.recycle()
+        }
+        return out
+    }
+    /** A place without a book: a plain dark cover, as [fan] draws it. */
+    private fun blankCover(): Bitmap {
+        val b = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888)
+        Canvas(b).drawPaint(Paint().apply { shader = LinearGradient(0f, 0f, 200f, 36f,
+            intArrayOf(0xFF312921.toInt(), 0xFF695238.toInt(), 0xFF48392C.toInt()), floatArrayOf(0f, 0.1f, 1f), Shader.TileMode.CLAMP) })
+        return b
+    }
     /** The books with a cover, in the order chosen for the Editar screen. */
     fun choices(context: Context, order: String = "added"): List<Choice> = run {
         val books = shelf(context).filter { it.second }.map { it.first }
@@ -285,7 +333,7 @@ internal object CoverWidgets {
     }
 
     fun render(context: Context, widget: Int) {
-        if (style(context, widget) == "collection") return renderCollection(context, widget)
+        if (showsCollection(context, widget)) return renderCollection(context, widget)
         val views = RemoteViews(context.packageName, R.layout.widget_cover)
         val id = book(context, widget)
         val image = if (id == null) null else cover(context, id)?.let {
@@ -315,10 +363,8 @@ internal object CoverWidgets {
         val views = RemoteViews(context.packageName, R.layout.widget_cover)
         val chosen = collection(context, widget)?.let { id -> collections(context).firstOrNull { it.id == id } }
         val action = if (chosen != null) {
-            val covers = fanCovers(context, shownBooks(context, widget, chosen))
             val (width, height, _) = size(context, widget)
-            views.setImageViewBitmap(R.id.book_cover, fan(covers, width, height))
-            covers.forEach { it?.recycle() }
+            views.setImageViewBitmap(R.id.book_cover, collectionPicture(context, style(context, widget), shownBooks(context, widget, chosen), width, height))
             views.setContentDescription(R.id.book_cover, chosen.name)
             Intent(context, MainActivity::class.java).setAction(OPEN)
         } else {
@@ -843,6 +889,7 @@ abstract class CoverProvider : AppWidgetProvider() {
             CoverWidgets.book(context, old)?.let { CoverWidgets.bind(context, new, it) }
             CoverWidgets.collection(context, old)?.let { CoverWidgets.bindCollection(context, new, it) }
             CoverWidgets.setCollectionBooks(context, new, CoverWidgets.collectionBooks(context, old))
+            CoverWidgets.setCollectionTap(context, new, CoverWidgets.collectionTap(context, old))
             CoverWidgets.setRotation(context, new, CoverWidgets.rotation(context, old))
             CoverWidgets.setMirrored(context, new, CoverWidgets.mirrored(context, old))
             CoverWidgets.prefsStyle(context, old)?.let { CoverWidgets.setStyle(context, new, it) }
