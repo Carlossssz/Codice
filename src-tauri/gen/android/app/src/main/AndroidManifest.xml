@@ -27,6 +27,7 @@
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
+            android:screenOrientation="portrait"
             android:label="@string/main_activity_title"
             android:name=".MainActivity"
             android:exported="true">
@@ -45,7 +46,7 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".WidgetConfiguration" android:exported="true" android:label="@string/widget_choose">
+        <activity android:name=".WidgetConfiguration" android:exported="true" android:screenOrientation="portrait" android:label="@string/widget_choose">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
         </activity>
         <receiver android:name=".CompactCover" android:exported="false" android:label="@string/widget_compact">
@@ -56,6 +57,14 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_cover_2" />
         </receiver>
+        <receiver android:name=".QuoteProvider" android:exported="false" android:label="@string/quote_widget">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quote" />
+        </receiver>
+        <activity android:name=".QuoteConfiguration" android:exported="true" android:screenOrientation="portrait" android:label="@string/quote_choose">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
+        <service android:name=".QuoteListService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
         <receiver android:name=".UpdateStatus" android:exported="false" />
         <provider
           android:name="androidx.core.content.FileProvider"

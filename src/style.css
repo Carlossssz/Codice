@@ -607,9 +607,9 @@ dialog.book-sheet.reader-colors { width: min(480px, calc(100% - 14px)); }
 }
 /* The book: the cover a little turned, the spine to its left in the color
    of the cover’s left edge (the picture blurred to one color). */
-.widget-face[data-style="book"] { inset: 12% 25% 9% 31%; filter: drop-shadow(2px 3px 3px #0009); }
-.widget-face[data-style="book"] .widget-liner { position: relative; clip-path: polygon(0 0, 100% 2.2%, 100% 97.8%, 0 100%); }
-.widget-face[data-style="book"] .widget-liner::before {
+.widget-face[data-style="book"], .widget-face[data-style="open"] { inset: 12% 25% 9% 31%; filter: drop-shadow(2px 3px 3px #0009); }
+.widget-face[data-style="book"] .widget-liner, .widget-face[data-style="open"] .widget-liner { position: relative; clip-path: polygon(0 0, 100% 2.2%, 100% 97.8%, 0 100%); }
+.widget-face[data-style="book"] .widget-liner::before, .widget-face[data-style="open"] .widget-liner::before {
   content: ""; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(90deg, #0005, #fff2 4%, #0004 8%, transparent 14%), linear-gradient(135deg, #fff3, transparent 45%, #0002);
 }
@@ -794,3 +794,14 @@ dialog.book-page::backdrop { background: #000; }
 .library .title-sync svg { width: 17px; height: 17px; fill: none; stroke: #c99a5b; stroke-width: 2.4; stroke-linecap: round; animation: pull-spin 1s linear infinite; }
 @keyframes title-sync-in { to { opacity: .75; } }
 .collections-intro .settings-icon { flex: none; }
+/* The open book: the back board turned away and the leaves fanning
+   between it and the front, seen over the top. */
+.widget-face[data-style="open"]::before {
+  content: ""; position: absolute; left: -15%; right: 0; top: -12%; height: 14.5%;
+  background: repeating-linear-gradient(170deg, #f3eee3 0 1.6px, #d8cfbd 1.6px 2.4px);
+  clip-path: polygon(0 66%, 58% 0, 100% 75%, 13% 100%);
+}
+.widget-face[data-style="open"]::after {
+  content: ""; position: absolute; left: -15%; right: 0; top: -12.6%; height: 14.5%;
+  background: #2a170e; clip-path: polygon(0 66%, 58% 0, 59% 3%, 1% 70%); z-index: -1;
+}

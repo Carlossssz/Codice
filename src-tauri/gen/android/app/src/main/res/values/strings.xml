@@ -36,6 +36,34 @@
     <string name="widget_model_wood">Quadro</string>
     <string name="widget_model_gold">Fitilho</string>
     <string name="widget_model_book">Livro</string>
+    <string name="widget_model_open">Aberto</string>
+    <string name="widget_model_collection">Coleção</string>
+    <string name="widget_collection">Coleção</string>
+    <string name="widget_collection_books">Livros no widget</string>
+    <string name="quote_widget">Citação</string>
+    <string name="quote_choose">Escolher citação</string>
+    <string name="quote_edit">Editar citação</string>
+    <string name="quote_colors">Cores</string>
+    <string name="quote_background">Fundo</string>
+    <string name="quote_ink">Texto</string>
+    <string name="quote_heading">Citação</string>
+    <string name="quote_none">Escolha uma citação</string>
+    <string name="quote_empty">Você ainda não tem citações. Marque um trecho num livro e ele aparece aqui.</string>
+    <string name="widget_collection_missing_title">Faltam livros</string>
+    <plurals name="widget_collection_missing">
+        <item quantity="one">Selecione o livro da coleção antes de sair.</item>
+        <item quantity="other">Selecione os %d livros da coleção antes de sair.</item>
+    </plurals>
+    <string name="widget_collection_pick">Escolher</string>
+    <string name="widget_collection_random">Sortear e sair</string>
+    <string name="widget_collection_order">Toque num livro e escolha a posição: o 1 fica na frente, o 2 atrás à esquerda e o 3 atrás à direita. Escolher a posição em que ele já está tira o livro.</string>
+    <string name="widget_collection_place">Posição %d</string>
+    <string name="widget_no_collections">Nenhuma coleção ainda. Crie uma na seção Coleções do app.</string>
+    <plurals name="widget_collection_count">
+        <item quantity="one">%d livro</item>
+        <item quantity="many">%d livros</item>
+        <item quantity="other">%d livros</item>
+    </plurals>
     <string name="widget_search">Buscar por título ou autor</string>
     <string name="widget_no_match">Nenhum livro encontrado</string>
     <string name="widget_ribbon">Cor do fitilho</string>

@@ -8,7 +8,7 @@ import {
 } from './era'
 import { loadPreferences, savePreferences, searchWeb } from './preferences'
 import { listenToPage } from './gestures'
-import { setNativeSelectionMenu, setReaderFullscreen } from '../library/android'
+import { setLandscape, setNativeSelectionMenu, setReaderFullscreen, widgetsAvailable } from '../library/android'
 import { PageSlider } from './PageSlider'
 import { PagePreviews, resetPreviewMotion, slidePreviews } from './PagePreviews'
 import { CurlTurn, type TurnPictures } from './pageCurl'
@@ -60,6 +60,11 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   const [prefs, setPrefs] = useState(defaults)
   const [panel, setPanel] = useState<'appearance' | 'search' | 'index' | null>(null)
   const [controls, showControls] = useState(false)
+  // The book on its side, by the toolbar's button (Android). The app stays
+  // upright otherwise, auto-rotate on or off; leaving the book stands it up.
+  const [landscape, setLandscapeState] = useState(false)
+  const turnSideways = () => { setLandscape(!landscape); setLandscapeState(!landscape) }
+  useEffect(() => () => setLandscape(false), [])
   const [error, setError] = useState('')
   const [seekDraft, setSeekDraft] = useState<SeekDraft | null>(null)
   const [jumping, setJumping] = useState(false)
@@ -621,6 +626,10 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       <button aria-label="Pesquisar" aria-expanded={panel === 'search'} disabled={!session || seekPreview !== null} onClick={() => setPanel(panel === 'search' ? null : 'search')}><ReaderIcon name="search"/></button>
       <button aria-label="Aparência" aria-expanded={panel === 'appearance'} disabled={!prefsReady || seekPreview !== null} onClick={() => setPanel('appearance')}><b aria-hidden="true">Aa</b></button>
     </header>
+    {/* Floating just below Aa, with the bars (Android). */}
+    {widgetsAvailable() && <button className="reader-rotate" hidden={!controls || panel === 'appearance'}
+      aria-label={landscape ? 'Voltar para a vertical' : 'Ler na horizontal'} aria-pressed={landscape}
+      disabled={seekPreview !== null} onClick={turnSideways}><ReaderIcon name="rotate"/></button>}
     {panel === 'appearance' && <dialog className="book-sheet reader-appearance" aria-labelledby="reader-appearance-title"
       ref={el => { if (el && !el.open) el.showModal() }} onCancel={() => setPanel(null)}
       onClick={event => {
@@ -702,8 +711,10 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   </main>
 }
 
-function ReaderIcon({ name }: { name: 'back' | 'search' | 'left' | 'right' | 'index' }) {
-  const paths = { back: 'M20 12H4m6-6-6 6 6 6', search: 'M21 21l-5-5m2-6a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z', left: 'm15 5-7 7 7 7', right: 'm9 5 7 7-7 7', index: 'M4 6h11M4 12h11M4 18h11' }
+function ReaderIcon({ name }: { name: 'back' | 'search' | 'left' | 'right' | 'index' | 'rotate' }) {
+  const paths = { back: 'M20 12H4m6-6-6 6 6 6', search: 'M21 21l-5-5m2-6a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z', left: 'm15 5-7 7 7 7', right: 'm9 5 7 7-7 7', index: 'M4 6h11M4 12h11M4 18h11',
+    // a phone, upright, and the arrow turning it on its side
+    rotate: 'M6.5 3h5A1.5 1.5 0 0 1 13 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-5A1.5 1.5 0 0 1 5 15.5v-11A1.5 1.5 0 0 1 6.5 3ZM16 6.5a6 6 0 0 1 3.5 9M17.5 13.6l2 1.9 2-2.4M9 21h1' }
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
     <path d={paths[name]}/>
     {name === 'index' && [6, 12, 18].map(y => <circle key={y} cx="20" cy={y} r="1.35" fill="currentColor" stroke="none"/>)}

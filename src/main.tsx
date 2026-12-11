@@ -12,7 +12,7 @@ import { onBackButtonPress } from "@tauri-apps/api/app";
 import Library from "./library/Library";
 import BookEditor from "./library/BookEditor";
 import { loadBookStates, seedBookStates, updateBookDetails } from "./library/libraryState";
-import { listenForAndroidRead, refreshWidgets } from "./library/android";
+import { collectionRequests, listenForAndroidRead, refreshWidgets } from "./library/android";
 import {
   listBooks,
   deleteBook,
@@ -26,6 +26,7 @@ import { connectGoogle, disconnectGoogle, googleAvailable, GoogleCancelled } fro
 import { Welcome, welcomeSeen } from "./library/Welcome";
 import "./style.css";
 import { BookPortal } from "./reader/BookPortal";
+import { listReadingItems } from "./reader/readingItems";
 import { ErrorBoundary } from "./ErrorBoundary";
 const loadReader = () => import("./reader/Reader");
 const Reader = lazy(loadReader);
@@ -60,7 +61,8 @@ function ImportIndicator({ name, percent }: ImportProgress) {
 
 function App() {
   const [books, setBooks] = useState<Book[]>([]);
-  const [opened, setOpened] = useState<{ book: Book } | null>(null);
+  // The book open; "at", a quote to open at (the quote widget).
+  const [opened, setOpened] = useState<{ book: Book; at?: string } | null>(null);
   const [editing, setEditing] = useState<Book | null>(null);
   const [readerSettings, setReaderSettings] = useState(false);
   const [libraryVisit, setLibraryVisit] = useState(0);
@@ -244,7 +246,12 @@ function App() {
         setWriteError("");
         setEditing(null);
         setReaderSettings(false);
-        setOpened(current => current?.book.id === book.id ? current : { book });
+        const at = source.kind === "book" && source.item !== undefined
+          ? (await listReadingItems(book.id).catch(() => [])).find(item => item.id === source.item)?.cfi
+          : undefined;
+        if (request !== sequence || intent !== openIntent.current) return;
+        setOpened(current => at ? { book: current?.book.id === book.id ? current.book : book, at }
+          : current?.book.id === book.id ? current : { book });
       } catch (error) {
         if (request === sequence && offlineError.test(String(error))) flash("Sem internet para baixar o livro.");
         else if (request === sequence) {
@@ -404,6 +411,13 @@ function App() {
       void registration.then(listener => listener.unregister()).catch(() => undefined);
     };
   }, [opened, readerSettings, close]);
+  // A collection's widget shows its collection in the library (Library.tsx):
+  // an open book is closed first, its position saved.
+  useEffect(() => {
+    const leaveReader = () => { if (opened) void close(); };
+    collectionRequests.addEventListener("open", leaveReader);
+    return () => collectionRequests.removeEventListener("open", leaveReader);
+  }, [opened, close]);
   const importProgress = importing ?? receivingImport;
   return (
     <>
@@ -456,10 +470,10 @@ function App() {
             error={"O leitor encontrou um erro e foi fechado. " + message}/>
         </div>}>
         <Reader
-          key={opened.book.id}
+          key={opened.book.id + (opened.at ?? "")}
           bookId={opened.book.id}
           title={opened.book.title}
-          initialCfi={opened.book.cfi}
+          initialCfi={opened.at ?? opened.book.cfi}
           onPosition={record}
           onProgress={recordProgress}
           onClose={() => void close()}

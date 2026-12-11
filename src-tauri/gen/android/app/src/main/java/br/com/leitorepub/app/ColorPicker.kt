@@ -108,6 +108,12 @@ internal class ColorPickerView(context: Context, initial: Int, private val chang
         } else if (dragging == 2) {
             val bar = bar()
             hsv[0] = ((event.x - bar.left - hueHeight / 2) / (bar.width() - hueHeight) * 360f).coerceIn(0f, 359.9f)
+            // From white, black or a gray, a hue alone changes nothing: the
+            // color takes it in full, so one can start from the bar.
+            if (event.action == MotionEvent.ACTION_DOWN && (hsv[1] < 0.15f || hsv[2] < 0.15f)) {
+                hsv[1] = maxOf(hsv[1], 0.75f)
+                hsv[2] = maxOf(hsv[2], 0.85f)
+            }
         }
         invalidate()
         changed(color)
@@ -141,15 +147,20 @@ internal fun pickColor(context: Context, title: String, initial: Int, chosen: (I
         setPadding(dp(14), dp(10), dp(14), dp(10))
     }
     var typing = false
+    // The code written from the picker must not come back to it: read back
+    // as RGB, the hue drifts (more the darker or grayer), and the bar and the
+    // square would move under the finger.
+    var writing = false
     fun show(color: Int) {
         swatch.setColor(color)
-        if (!typing) hex.setText(String.format("#%06X", color and 0xFFFFFF))
+        if (!typing) { writing = true; hex.setText(String.format("#%06X", color and 0xFFFFFF)); writing = false }
     }
     val picker = ColorPickerView(context, initial) { show(it) }
     hex.addTextChangedListener(object : TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
         override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         override fun afterTextChanged(s: Editable?) {
+            if (writing) return
             val text = s?.toString()?.removePrefix("#") ?: return
             if (text.length != 6) return
             val value = text.toLongOrNull(16) ?: return

@@ -114,7 +114,20 @@ class MainActivity : TauriActivity() {
     when (intent.action) {
       CoverWidgets.OPEN -> {
         val widget = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        if (CoverWidgets.owned(this, widget)) CoverWidgets.book(this, widget)?.let(::queueRead)
+        if (!CoverWidgets.owned(this, widget)) return
+        if (CoverWidgets.style(this, widget) == "collection") {
+          // A collection's widget opens the collection in the app.
+          CoverWidgets.collection(this, widget)?.takeIf { Regex("^[A-Za-z0-9_-]{1,80}$").matches(it) }
+            ?.let { queueRead("""{"kind":"collection","id":"$it"}""") }
+        } else CoverWidgets.book(this, widget)?.let(::queueRead)
+      }
+      QuoteWidgets.OPEN -> {
+        // The quote widget opens its book at the quote.
+        val widget = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        if (!QuoteWidgets.owned(this, widget)) return
+        val id = QuoteWidgets.quote(this, widget) ?: return
+        val quote = QuoteWidgets.quotes(this).firstOrNull { it.id == id } ?: return
+        if (Regex("^[a-f0-9]{64}$").matches(quote.book)) queueRead("""{"kind":"quote","book":"${quote.book}","item":$id}""")
       }
       Intent.ACTION_VIEW -> ExternalEpubs.receive(applicationContext, intent) { message ->
         runOnUiThread { if (!isDestroyed) queueRead(message) }
@@ -142,7 +155,12 @@ class MainActivity : TauriActivity() {
       if (mainFrame) when (message.data) {
         "ready" -> { channel = reply; deliver() }
         "refresh" -> CoverWidgets.refresh(this)
-        "widget-plain", "widget-wood", "widget-gold", "widget-book" -> {
+        // The app stays upright, auto-rotate on or off (the manifest); only
+        // the reader's button turns the book on its side, either way the
+        // sensor finds, and back.
+        "orientation-landscape" -> requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        "orientation-portrait" -> requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        "widget-plain", "widget-wood", "widget-gold", "widget-book", "widget-open" -> {
           CoverWidgets.setStyle(this, message.data!!.removePrefix("widget-"))
           CoverWidgets.refresh(this)
         }

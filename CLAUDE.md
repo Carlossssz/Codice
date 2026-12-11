@@ -48,7 +48,8 @@ Mapeamento das preferências: altura da linha ÷ 1,25 arredondada para os valore
 ## Widgets e o banco (dezembro de 2026)
 
 - **O Kotlin nunca abre `library.sqlite3`.** O Rust usa o SQLite embutido (rusqlite, WAL) e o Android tem o dele. As duas cópias, no mesmo processo, não enxergam as travas uma da outra e corromperam o banco. Ao achar o banco corrompido, o `DefaultDatabaseErrorHandler` do Android ainda apagou o arquivo, e a biblioteca do Carlos sumiu (08/12/2026).
-- Os widgets leem `widgets/books.json` e `widgets/covers/<id>.txt`, que `Library::widget_snapshot` grava a cada `refreshWidgets()`. Ao abrir, o app roda `PRAGMA quick_check`. Se o banco estiver danificado, ele copia o que estiver legível (`VACUUM INTO`) e guarda o arquivo danificado ao lado.
+- Os widgets leem `widgets/books.json`, `widgets/covers/<id>.txt`, `widgets/collections.json` (modelo Coleção) e `widgets/quotes.json` (widget Citação, `QuoteWidgets.kt`), que `Library::widget_snapshot` grava a cada `refreshWidgets()`.
+- O app fica sempre em retrato (manifesto). Só o botão de girar do leitor põe o livro na horizontal (`setLandscape`, mensagens `orientation-*` no canal `FolioWidget`), e sair do livro volta ao retrato. Ao abrir, o app roda `PRAGMA quick_check`. Se o banco estiver danificado, ele copia o que estiver legível (`VACUUM INTO`) e guarda o arquivo danificado ao lado.
 
 ## Motor (`engine/`)
 

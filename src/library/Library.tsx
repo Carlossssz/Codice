@@ -10,7 +10,7 @@ import { builtinFonts, deleteFont, importFont, pickFontFile, useUserFonts } from
 import { loadLibrary, updateBookDetails, updateLibrary, type BookDetails, type ReadingStatus, type ViewOptions } from "./libraryState";
 import { Icon } from "./Icon";
 import { PullToRefresh } from "./PullToRefresh";
-import { sendAppToBackground, setWidgetStyle, widgetsAvailable, widgetStyle, type WidgetStyle } from "./android";
+import { collectionRequests, refreshWidgets, sendAppToBackground, setWidgetStyle, widgetsAvailable, widgetStyle, type WidgetStyle } from "./android";
 import { checkForUpdate, installUpdate, UpdateDialog, updatesAvailable, updateSummary, useAppUpdate, useInstalledVersion } from "./UpdateDialog";
 import { watchForUpdates } from "./updates";
 
@@ -29,6 +29,7 @@ const widgetStyles: { style: WidgetStyle; label: string; detail: string }[] = [
   { style: "wood", label: "Moldura de quadro", detail: "Madeira escura e filete dourado" },
   { style: "gold", label: "Fitilho", detail: "Um fitilho em volta da capa, dourado ou na cor escolhida em Editar" },
   { style: "book", label: "Livro", detail: "O livro em pé, com a lombada e o título" },
+  { style: "open", label: "Livro aberto", detail: "O livro em pé com a capa de trás entreaberta e as folhas em leque" },
 ];
 
 const AppearancePresets = lazy(() => import("../reader/AppearancePresets").then(module => ({ default: module.AppearancePresets })));
@@ -137,7 +138,12 @@ export default function Library({ books, importing, opening, status, onImport, o
   const [actions, setActions] = useState<Book | null>(null);
   const [error, setError] = useState("");
   useEffect(() => { setDetails(loadLibrary().books ?? {}); }, [books]);
-  const refreshCollections = async () => { if (isTauri()) setCollections(await listCollections()); };
+  const refreshCollections = async () => {
+    if (!isTauri()) return;
+    setCollections(await listCollections());
+    // The collections' widgets show their first covers.
+    refreshWidgets();
+  };
   useEffect(() => {
     const load = () => void refreshCollections().catch(cause => setError(String(cause)));
     load();
@@ -235,6 +241,17 @@ export default function Library({ books, importing, opening, status, onImport, o
     else if (section !== "Biblioteca") navigate("Biblioteca");
     else sendAppToBackground();
   };
+  // A collection's widget, tapped: that collection, open in Coleções.
+  useEffect(() => {
+    const show = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      navigate("Coleções");
+      setSelected(id);
+      void refreshCollections().catch(cause => setError(String(cause)));
+    };
+    collectionRequests.addEventListener("open", show);
+    return () => collectionRequests.removeEventListener("open", show);
+  }, []);
   useEffect(() => {
     if (!handlesBack || onReturnToReader || !isTauri() || !/Android/i.test(navigator.userAgent)) return;
     const registration = onBackButtonPress(() => back.current());
@@ -332,7 +349,7 @@ export default function Library({ books, importing, opening, status, onImport, o
                 onClick={() => { setWidgetStyle(style); setChosenWidget(style); }}>
                 <span className="widget-sample" aria-hidden="true">
                   <span className="widget-face" data-style={style}>
-                    {style === "book" && <span className="widget-spine">{sampleCover ? <img alt="" src={sampleCover}/> : <span className="widget-blank"/>}</span>}
+                    {(style === "book" || style === "open") && <span className="widget-spine">{sampleCover ? <img alt="" src={sampleCover}/> : <span className="widget-blank"/>}</span>}
                     <span className="widget-liner">
                       {sampleCover ? <img alt="" src={sampleCover}/> : <span className="widget-blank"/>}
                     </span>

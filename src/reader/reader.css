@@ -60,6 +60,16 @@
 .reader-toolbar button:active,.reader-footer button:active { background:#34291d; }
 .reader-toolbar button svg,.reader-footer button svg { width:22px; height:22px; }
 .reader-toolbar button b { font:600 21px Georgia,serif; }
+/* The rotation button, floating below Aa (centered under it), in the bars' look. */
+.reader-shell .reader-rotate {
+  position:absolute; z-index:2; top:76px; right:calc(clamp(8px,3vw,28px) + 6px);
+  display:grid; place-items:center; width:52px; height:52px; padding:0;
+  background:#171513f5; border:1px solid #50402d; border-radius:14px; box-shadow:0 4px 20px #0005; color:#e5b66e;
+}
+.reader-shell .reader-rotate[hidden] { display:none; }
+.reader-shell .reader-rotate:active { background:#34291d; }
+.reader-shell .reader-rotate[aria-pressed=true] { color:#f1c783; border-color:#aa885b; }
+.reader-rotate svg { width:22px; height:22px; }
 .reader-page-number { grid-area:1 / 2; min-width:0; display:grid; text-align:center; justify-items:center; gap:.26rem; min-height:2.3rem; align-content:center; font-variant-numeric:tabular-nums; }
 .reader-page-current {
   display:grid; grid-template-columns:minmax(44px,1fr) minmax(0,max-content) minmax(44px,1fr);

@@ -28,8 +28,29 @@ internal object CoverWidgets {
     private val providers = listOf(CompactCover::class.java, LargeCover::class.java)
     private fun prefs(context: Context) = context.getSharedPreferences("cover-widgets", Context.MODE_PRIVATE)
     fun bind(context: Context, widget: Int, book: String) = prefs(context).edit().putString(widget.toString(), book).apply()
+    /** The collection a widget in the "collection" look shows. */
+    fun collection(context: Context, widget: Int): String? = prefs(context).getString("$widget.collection", null)
+    fun bindCollection(context: Context, widget: Int, collection: String) =
+        prefs(context).edit().putString("$widget.collection", collection).apply()
+    /** The books of the collection chosen to show, in order: the first in
+     * front, the second behind to the left, the third behind to the right.
+     * Each place may be empty (""). Null when never chosen (widgets from
+     * before the choice): the collection's first three. */
+    fun collectionBooks(context: Context, widget: Int): List<String>? =
+        prefs(context).getString("$widget.collectionBooks", null)?.let { if (it.isEmpty()) emptyList() else it.split(',') }
+    fun setCollectionBooks(context: Context, widget: Int, books: List<String>?) = prefs(context).edit().apply {
+        if (books == null) remove("$widget.collectionBooks")
+        else putString("$widget.collectionBooks", books.take(3).dropLastWhile { it.isEmpty() }.joinToString(","))
+    }.apply()
+    /** The books a collection's widget shows, by place: those chosen that are
+     * still in it ("" where a place is empty), or its first three if none was
+     * ever chosen. */
+    fun shownBooks(context: Context, widget: Int, collection: Shelf): List<String> =
+        collectionBooks(context, widget)?.map { if (it in collection.books) it else "" }?.dropLastWhile { it.isEmpty() }
+            ?: collection.books.take(3)
     fun forget(context: Context, widget: Int) = prefs(context).edit()
-        .remove(widget.toString()).remove("$widget.rotation").remove("$widget.mirror").remove("$widget.style")
+        .remove(widget.toString()).remove("$widget.rotation").remove("$widget.mirror").remove("$widget.style").remove("$widget.collection")
+        .remove("$widget.collectionBooks")
         .apply { styles.forEach { remove("$widget.round.$it") } }.apply()
     /** Whether the cover's corners are rounded, per widget and look: "plain"
      * starts rounded (as the launcher rounds widgets), "gold" square. */
@@ -55,16 +76,18 @@ internal object CoverWidgets {
      * gold liner, the default). */
     fun style(context: Context) = prefs(context).getString("style", "gold") ?: "gold"
     /** Chosen in Configurações, the look applies to every widget: the ones
-     * given a look of their own in Editar take it too. */
+     * given a look of their own in Editar take it too, except those showing a
+     * collection, which is a look only Editar gives. */
     fun setStyle(context: Context, style: String) {
-        if (style !in styles) return
+        if (style !in styles || style == "collection") return
         val prefs = prefs(context)
         prefs.edit().apply {
             putString("style", style)
-            prefs.all.keys.filter { it.endsWith(".style") && it.first().isDigit() }.forEach { remove(it) }
+            prefs.all.filter { (key, value) -> key.endsWith(".style") && key.first().isDigit() && value != "collection" }
+                .keys.forEach { remove(it) }
         }.apply()
     }
-    val styles = listOf("plain", "wood", "gold", "book")
+    val styles = listOf("plain", "wood", "gold", "book", "open", "collection")
     /** The look of one widget: its own, chosen in Editar, or else the one of
      * Configurações. */
     fun prefsStyle(context: Context, widget: Int): String? = prefs(context).getString("$widget.style", null)
@@ -167,8 +190,87 @@ internal object CoverWidgets {
             Choice(it.optString("id"), it.optString("title"), it.optString("author"), it.optInt("progress")) to it.optBoolean("cover")
         }
     }
-    private fun title(context: Context, book: String) = shelf(context).firstOrNull { it.first.id == book }?.first?.title ?: ""
+    fun title(context: Context, book: String) = shelf(context).firstOrNull { it.first.id == book }?.first?.title ?: ""
     data class Choice(val id: String, val title: String, val author: String, val progress: Int = 0)
+    /** A collection, with the books of it that are in the library, in the
+     * order of the Coleções tiles. */
+    data class Shelf(val id: String, val name: String, val books: List<String>)
+    fun collections(context: Context): List<Shelf> {
+        val text = runCatching { File(snapshot(context), "collections.json").readText() }.getOrNull() ?: return emptyList()
+        val list = runCatching { org.json.JSONArray(text) }.getOrNull() ?: return emptyList()
+        val known = shelf(context).map { it.first.id }.toSet()
+        return (0 until list.length()).map { list.getJSONObject(it) }.map { item ->
+            val books = item.optJSONArray("books")
+            Shelf(item.optString("id"), item.optString("name"),
+                (0 until (books?.length() ?: 0)).map { books!!.optString(it) }.filter { it in known })
+        }
+    }
+    /** The first three covers of a collection (null for a book without one),
+     * as its tile in Coleções shows them. */
+    fun fanCovers(context: Context, collection: Shelf): List<Bitmap?> =
+        collection.books.take(3).map { cover(context, it) }
+    /** An empty place ("") draws as a blank cover. */
+    fun fanCovers(context: Context, books: List<String>): List<Bitmap?> =
+        books.take(3).map { if (it.isEmpty()) null else cover(context, it) }
+
+    /** The covers of a collection as its tile in Coleções draws them: the
+     * first in front, the second and third behind it, turned 10° to the left
+     * and to the right, a little smaller and darker, each with a soft shadow.
+     * No background: around them the widget is transparent. */
+    fun fan(covers: List<Bitmap?>, fullWidth: Int, fullHeight: Int): Bitmap {
+        val out = Bitmap.createBitmap(fullWidth, fullHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        // The fan fills the widget, as the books do. In widths of a cover
+        // (2:3), the two behind reach 0.99 to each side of the middle and
+        // 0.76 above and below it; below, room for the shadow. A little
+        // margin keeps the corners clear of the launcher's rounding.
+        val w = minOf(fullWidth / 2.0f, fullHeight / 1.64f) * 0.96f
+        val h = w * 1.5f
+        val side = w / 0.42f // the tile's square, for the shadow's measures
+        val radius = w * 0.024f
+        val cx = fullWidth / 2f; val cy = fullHeight / 2f - w * 0.03f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        // Back to front: the third (right), the second (left), the first.
+        val placements = listOf(2 to 1f, 1 to -1f, 0 to 0f)
+        for ((index, sideways) in placements) {
+            if (index >= maxOf(1, covers.size)) continue
+            val cover = covers.getOrNull(index)
+            canvas.save()
+            canvas.translate(cx + sideways * w * 0.42f, cy)
+            if (sideways != 0f) { canvas.rotate(10f * sideways); canvas.scale(0.92f, 0.92f) }
+            val rect = RectF(-w / 2, -h / 2, w / 2, h / 2)
+            // The shadow: 0 8px 18px #000b in the tile, measured on its square.
+            paint.color = 0xBB000000.toInt()
+            paint.maskFilter = android.graphics.BlurMaskFilter(side * 0.03f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+            canvas.drawRoundRect(RectF(rect).apply { offset(0f, side * 0.027f) }, radius, radius, paint)
+            paint.maskFilter = null
+            canvas.save()
+            canvas.clipPath(Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) })
+            if (cover != null) {
+                // Like object-fit: cover, from the middle.
+                val ratio = 2f / 3f
+                val source = if (cover.width.toFloat() / cover.height > ratio) {
+                    val cut = ((cover.width - cover.height * ratio) / 2).toInt()
+                    Rect(cut, 0, cover.width - cut, cover.height)
+                } else {
+                    val cut = ((cover.height - cover.width / ratio) / 2).toInt()
+                    Rect(0, cut, cover.width, cover.height - cut)
+                }
+                paint.color = 0xFF000000.toInt()
+                canvas.drawBitmap(cover, source, rect, paint)
+            } else {
+                paint.shader = LinearGradient(rect.left, rect.top, rect.right, rect.top + rect.width() * 0.18f,
+                    intArrayOf(0xFF312921.toInt(), 0xFF695238.toInt(), 0xFF48392C.toInt()), floatArrayOf(0f, 0.1f, 1f), Shader.TileMode.CLAMP)
+                canvas.drawRect(rect, paint)
+                paint.shader = null
+            }
+            // brightness(.8) for the two behind.
+            if (sideways != 0f) { paint.color = 0x33000000; canvas.drawRect(rect, paint) }
+            canvas.restore()
+            canvas.restore()
+        }
+        return out
+    }
     /** The books with a cover, in the order chosen for the Editar screen. */
     fun choices(context: Context, order: String = "added"): List<Choice> = run {
         val books = shelf(context).filter { it.second }.map { it.first }
@@ -183,6 +285,7 @@ internal object CoverWidgets {
     }
 
     fun render(context: Context, widget: Int) {
+        if (style(context, widget) == "collection") return renderCollection(context, widget)
         val views = RemoteViews(context.packageName, R.layout.widget_cover)
         val id = book(context, widget)
         val image = if (id == null) null else cover(context, id)?.let {
@@ -205,11 +308,34 @@ internal object CoverWidgets {
         views.setOnClickPendingIntent(R.id.book_cover, click)
         AppWidgetManager.getInstance(context).updateAppWidget(widget, views)
     }
+    /** A widget showing a collection: its fan of covers; a tap opens the
+     * collection in the app. Without the collection (deleted, or none chosen
+     * yet), the blank picture that opens Editar. */
+    private fun renderCollection(context: Context, widget: Int) {
+        val views = RemoteViews(context.packageName, R.layout.widget_cover)
+        val chosen = collection(context, widget)?.let { id -> collections(context).firstOrNull { it.id == id } }
+        val action = if (chosen != null) {
+            val covers = fanCovers(context, shownBooks(context, widget, chosen))
+            val (width, height, _) = size(context, widget)
+            views.setImageViewBitmap(R.id.book_cover, fan(covers, width, height))
+            covers.forEach { it?.recycle() }
+            views.setContentDescription(R.id.book_cover, chosen.name)
+            Intent(context, MainActivity::class.java).setAction(OPEN)
+        } else {
+            views.setImageViewResource(R.id.book_cover, R.drawable.widget_blank)
+            views.setContentDescription(R.id.book_cover, context.getString(R.string.widget_reassign))
+            Intent(context, WidgetConfiguration::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+        }
+        action.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget)
+        val click = PendingIntent.getActivity(context, widget, action, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        views.setOnClickPendingIntent(R.id.book_cover, click)
+        AppWidgetManager.getInstance(context).updateAppWidget(widget, views)
+    }
     private const val MIUI_RADIUS_DP = 14.5f
     /** The radius with which the home screen rounds a widget's corners. MIUI
      * cuts about 14.5 dp. Other launchers (Samsung's, Pixel's…) cut more, and
      * on Android 12+ the system says how much; 20 dp is the guess before. */
-    private fun launcherRadiusDp(context: Context): Float {
+    fun launcherRadiusDp(context: Context): Float {
         val home = runCatching {
             context.packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName
         }.getOrNull()
@@ -223,7 +349,7 @@ internal object CoverWidgets {
      * stays small enough to send, and the transparent margin in the same
      * pixels: a square corner that far in from each edge stays just clear of
      * the launcher's arc (5 dp for MIUI's 14.5 dp). */
-    private fun size(context: Context, widget: Int): Triple<Int, Int, Int> {
+    fun size(context: Context, widget: Int): Triple<Int, Int, Int> {
         val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(widget)
         val portrait = context.resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
         var width = options.getInt(if (portrait) AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
@@ -256,7 +382,8 @@ internal object CoverWidgets {
         // The book drawn as an object is shrunk only as far as its corners
         // need to stay inside the launcher's arc (the frame margin is 5/14.5
         // of that radius, see size()).
-        if (style == "book") return book(cover, fullWidth, fullHeight, frameMargin * MIUI_RADIUS_DP / 5f, rotation, mirror, title, spine, ink)
+        if (style == "book" || style == "open")
+            return book(cover, fullWidth, fullHeight, frameMargin * MIUI_RADIUS_DP / 5f, rotation, mirror, title, spine, ink, style == "open")
         val out = Bitmap.createBitmap(fullWidth, fullHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val plain = style == "plain"
@@ -368,13 +495,79 @@ internal object CoverWidgets {
     /** The title as a spine shows it: without the series or subtitle. */
     private fun spineTitle(title: String) = title.split(" (", ": ", " - ", " – ", " — ").first().trim()
 
-    /** The book itself standing on the home screen: the whole cover, never
-     * cropped, seen from a little to the left, so the spine shows beside it,
-     * with a soft shadow underneath. The book keeps the cover's shape and
-     * sits in the middle of the widget; the rest stays transparent. The
+    /** The book itself standing on the home screen: the cover, in the
+     * library's 2:3 shape, seen from a little to the left, so the spine shows
+     * beside it, with a soft shadow underneath. The book sits in the middle
+     * of the widget; the rest stays transparent. The
      * spine has no picture of its own: it takes the color of the cover's
      * left edge and the book's title. */
-    private fun book(cover: Bitmap, fullWidth: Int, fullHeight: Int, corner: Float, rotation: Int, mirror: Boolean, title: String, spine: Int?, ink: Int?): Bitmap {
+    private fun book(original: Bitmap, fullWidth: Int, fullHeight: Int, corner: Float, rotation: Int, mirror: Boolean, title: String, spine: Int?, ink: Int?, open: Boolean = false): Bitmap {
+        // Every book has the same shape, 2:3 as in the library, with the cover
+        // cropped to it from the middle (like object-fit: cover), so the
+        // widget's book does not grow or shrink with the picture's proportions.
+        val cover = croppedToBook(original)
+        try { return drawBook(cover, fullWidth, fullHeight, corner, rotation, mirror, title, spine, ink, open) }
+        finally { if (cover !== original) cover.recycle() }
+    }
+
+    /** The cover cut from its middle to the library's 2:3 shape. */
+    private fun croppedToBook(cover: Bitmap): Bitmap {
+        val ratio = 2f / 3f
+        val current = cover.width.toFloat() / cover.height
+        if (kotlin.math.abs(current - ratio) < 0.005f) return cover
+        return if (current > ratio) {
+            val w = maxOf(1, (cover.height * ratio).toInt())
+            Bitmap.createBitmap(cover, (cover.width - w) / 2, 0, w, cover.height)
+        } else {
+            val h = maxOf(1, (cover.width / ratio).toInt())
+            Bitmap.createBitmap(cover, 0, (cover.height - h) / 2, cover.width, h)
+        }
+    }
+
+    /** The "open" book: the back board turned 30° away around the spine and
+     * the whole block made of loose leaves, each bound at its own point of the
+     * spine's thickness, straight for a moment and then bending to its angle:
+     * the first, by the front board, barely moves; the last nearly lies on the
+     * back board. In the book's units (x across, z into the book). */
+    private class OpenBook(depth: Float) {
+        val angle = Math.toRadians(30.0).toFloat()
+        val board = 0.016f
+        val leaves: List<Pair<FloatArray, FloatArray>> // each leaf's front and back face, as x,z pairs
+        val boardInner: FloatArray // hinge and free edge of the board's inner face, x,z
+        val boardOuter: FloatArray
+        init {
+            val zf = board; val zb = depth - board
+            // 18 leaves, as thin as when there were 36, spread evenly over the
+            // spine's thickness and, as evenly, between the front board (the
+            // first barely turns) and the back one.
+            val count = 18; val steps = 24; val length = 0.965f; val x0 = 0.02f
+            val th = (zb - zf) / (count * 2)
+            leaves = (0 until count).map { i ->
+                val f = (i + 1f) / count
+                val turn = angle * 0.97f * f
+                val bend = 0.12f + 0.18f * (1 - f)
+                val front = FloatArray((steps + 1) * 2); val back = FloatArray((steps + 1) * 2)
+                var x = x0; var z = zf + (zb - zf) * (i + 0.5f) / count; var phi = 0f
+                for (s in 0..steps) {
+                    if (s > 0) {
+                        val q = ((s.toFloat() / steps - 0.03f) / bend).coerceIn(0f, 1f)
+                        phi = turn * q * q * (3 - 2 * q)
+                        x += length / steps * Math.cos(phi.toDouble()).toFloat()
+                        z += length / steps * Math.sin(phi.toDouble()).toFloat()
+                    }
+                    val nx = -Math.sin(phi.toDouble()).toFloat() * th / 2; val nz = Math.cos(phi.toDouble()).toFloat() * th / 2
+                    front[s * 2] = x - nx; front[s * 2 + 1] = z - nz
+                    back[s * 2] = x + nx; back[s * 2 + 1] = z + nz
+                }
+                front to back
+            }
+            val c = Math.cos(angle.toDouble()).toFloat(); val s = Math.sin(angle.toDouble()).toFloat()
+            boardInner = floatArrayOf(board * s, depth - board * c, c + board * s, depth + s - board * c)
+            boardOuter = floatArrayOf(0f, depth, c, depth + s)
+        }
+    }
+
+    private fun drawBook(cover: Bitmap, fullWidth: Int, fullHeight: Int, corner: Float, rotation: Int, mirror: Boolean, title: String, spine: Int?, ink: Int?, open: Boolean = false): Bitmap {
         val out = Bitmap.createBitmap(fullWidth, fullHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
@@ -414,7 +607,27 @@ internal object CoverWidgets {
         val coverPoints = face(frontTopLeft, frontTopRight, frontBottomRight, frontBottomLeft)
         val spinePoints = face(backTopLeft, frontTopLeft, frontBottomLeft, backBottomLeft)
         val topPoints = face(backTopLeft, frontTopLeft, frontTopRight, backTopRight)
-        val all = coverPoints + spinePoints + topPoints
+        // The open book: the back board and the leaves, in projected points.
+        val opened = if (open) OpenBook(depth) else null
+        fun along(xz: FloatArray, y: Float) = FloatArray(xz.size).also {
+            for (i in xz.indices step 2) project(xz[i], y, xz[i + 1]).let { (px, py) -> it[i] = px; it[i + 1] = py }
+        }
+        fun reversed(p: FloatArray) = FloatArray(p.size).also { for (i in p.indices step 2) { it[i] = p[p.size - 2 - i]; it[i + 1] = p[p.size - 1 - i] } }
+        val boardFaces = opened?.let { o ->
+            val outerTop = along(o.boardOuter, 0f); val innerTop = along(o.boardInner, 0f)
+            listOf(
+                outerTop + reversed(along(o.boardOuter, coverH)), // outside
+                innerTop + reversed(along(o.boardInner, coverH)), // inside
+                innerTop + reversed(outerTop), // its top edge
+            )
+        } ?: emptyList()
+        // Each leaf, front to back: its face toward the front, its top edge.
+        val leafFaces = opened?.leaves?.map { (front, back) ->
+            val frontTop = along(front, 0f)
+            Triple(frontTop + reversed(along(front, coverH)), frontTop + reversed(along(back, 0f)), frontTop)
+        } ?: emptyList()
+        val all = coverPoints + spinePoints + (if (opened == null) topPoints else
+            boardFaces[2] + leafFaces.last().second + leafFaces.first().second)
         val xs = all.filterIndexed { i, _ -> i % 2 == 0 }
         val ys = all.filterIndexed { i, _ -> i % 2 == 1 }
         val bookW = xs.max() - xs.min()
@@ -455,12 +668,18 @@ internal object CoverWidgets {
         val spinePath = quad(*spinePoints)
         val coverPath = quad(*coverPoints)
         val topPath = quad(*topPoints)
+        fun polygon(p: FloatArray) = Path().apply {
+            moveTo(p[0], p[1]); for (i in 2 until p.size step 2) lineTo(p[i], p[i + 1]); close()
+        }
+        val spineColor = spine ?: edgeColor(cover)
 
         // The shadow on the "shelf", a little below and to the right.
         // Drawn in pixels: a blur measured in cover widths spread over the
         // whole widget, and its cut edges showed as a gray box.
         val outline = Path().apply {
-            addPath(spinePath); addPath(coverPath); addPath(topPath)
+            addPath(spinePath); addPath(coverPath)
+            if (opened == null) addPath(topPath)
+            else { boardFaces.forEach { addPath(polygon(it)) }; addPath(polygon(leafFaces.last().first)) }
             transform(android.graphics.Matrix().apply { setTranslate(0.006f, 0.014f); postConcat(place) })
         }
         paint.color = 0x59000000
@@ -469,6 +688,31 @@ internal object CoverWidgets {
         paint.maskFilter = null
         canvas.concat(place)
 
+        if (opened != null) {
+            // The back board, in the spine's color, its inside lined with paper
+            // in shadow; then the leaves from the back one to the front, each
+            // face a little darker the further back it lies, its top edge
+            // cream with a fine line along the front.
+            paint.style = Paint.Style.FILL
+            paint.color = shade(spineColor, -0.35f); canvas.drawPath(polygon(boardFaces[0]), paint)
+            paint.color = 0xFFA89A82.toInt(); canvas.drawPath(polygon(boardFaces[1]), paint)
+            paint.color = shade(spineColor, -0.5f); canvas.drawPath(polygon(boardFaces[2]), paint)
+            val count = leafFaces.size
+            for (i in count - 1 downTo 0) {
+                val (face, top, edge) = leafFaces[i]
+                val f = (i + 1f) / count
+                paint.style = Paint.Style.FILL
+                paint.color = shade(0xFFF1EBDF.toInt(), -(0.04f + 0.16f * f))
+                canvas.drawPath(polygon(face), paint)
+                paint.color = 0xFFF3EEE3.toInt()
+                canvas.drawPath(polygon(top), paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 0.0018f
+                paint.color = android.graphics.Color.argb((40 + 50 * f).toInt(), 0x6A, 0x50, 0x34)
+                canvas.drawPath(Path().apply { moveTo(edge[0], edge[1]); for (j in 2 until edge.size step 2) lineTo(edge[j], edge[j + 1]) }, paint)
+            }
+            paint.style = Paint.Style.FILL
+        } else {
         // The top: the page edges, cream with fine lines along them, between
         // the boards of the two covers.
         paint.color = 0xFF000000.toInt()
@@ -487,10 +731,10 @@ internal object CoverWidgets {
         }
         paint.style = Paint.Style.FILL
         canvas.restore()
+        }
 
         // The spine: one color, chosen for the book or else the average of the cover's left edge, with
         // the title running down it, shaded as a rounded back.
-        val spineColor = spine ?: edgeColor(cover)
         canvas.save()
         canvas.clipPath(spinePath)
         paint.color = spineColor
@@ -555,7 +799,7 @@ internal object CoverWidgets {
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 0.004f
         paint.color = 0x40000000
-        canvas.drawPath(topPath, paint)
+        if (opened == null) canvas.drawPath(topPath, paint)
         canvas.drawPath(spinePath, paint)
         canvas.drawPath(coverPath, paint)
         return out
@@ -569,6 +813,7 @@ internal object CoverWidgets {
                 manager.getAppWidgetIds(ComponentName(app, provider)).forEach { updateSafely(app, it) }
             }
         }
+        QuoteWidgets.refresh(app)
     }
     fun updateSafely(context: Context, widget: Int) {
         try { render(context, widget) }
@@ -596,6 +841,8 @@ abstract class CoverProvider : AppWidgetProvider() {
     override fun onRestored(context: Context, oldIds: IntArray, newIds: IntArray) {
         oldIds.zip(newIds.toList()).forEach { (old, new) ->
             CoverWidgets.book(context, old)?.let { CoverWidgets.bind(context, new, it) }
+            CoverWidgets.collection(context, old)?.let { CoverWidgets.bindCollection(context, new, it) }
+            CoverWidgets.setCollectionBooks(context, new, CoverWidgets.collectionBooks(context, old))
             CoverWidgets.setRotation(context, new, CoverWidgets.rotation(context, old))
             CoverWidgets.setMirrored(context, new, CoverWidgets.mirrored(context, old))
             CoverWidgets.prefsStyle(context, old)?.let { CoverWidgets.setStyle(context, new, it) }

@@ -340,7 +340,48 @@ impl Library {
                 let _ = fs::remove_file(item.path());
             }
         }
-        write_whole(&self.widgets.join("books.json"), serde_json::Value::Array(list).to_string().as_bytes())
+        write_whole(&self.widgets.join("books.json"), serde_json::Value::Array(list).to_string().as_bytes())?;
+        // The collections, for the widget that shows one: each with its books
+        // in the order of the Coleções tiles.
+        let collections: Vec<(String, String, Option<String>)> = {
+            let db = self.db()?;
+            let mut query = db
+                .prepare("SELECT c.id,c.name,m.book_id FROM collections c LEFT JOIN memberships m ON c.id=m.collection_id
+                    ORDER BY c.name COLLATE NOCASE,c.id,m.book_id")
+                .map_err(err)?;
+            let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?
+        };
+        let mut grouped: Vec<serde_json::Value> = Vec::new();
+        let mut last: Option<String> = None;
+        for (id, name, book) in collections {
+            if last.as_deref() != Some(id.as_str()) {
+                grouped.push(serde_json::json!({ "id": id, "name": name, "books": [] }));
+                last = Some(id);
+            }
+            if let (Some(book), Some(entry)) = (book, grouped.last_mut()) {
+                entry["books"].as_array_mut().expect("books is an array").push(book.into());
+            }
+        }
+        write_whole(&self.widgets.join("collections.json"), serde_json::Value::Array(grouped).to_string().as_bytes())?;
+        // The quotes (marked passages, not bookmarks), for the quote widget.
+        let quotes: Vec<serde_json::Value> = {
+            let db = self.db()?;
+            let mut query = db
+                .prepare("SELECT r.id,r.book_id,r.excerpt,b.title,b.author FROM reading_items r JOIN books b ON b.id=r.book_id
+                    WHERE r.color IS NOT NULL AND r.excerpt<>'' ORDER BY b.title COLLATE NOCASE,b.id,r.id")
+                .map_err(err)?;
+            let rows = query
+                .query_map([], |r| {
+                    Ok(serde_json::json!({
+                        "id": r.get::<_, i64>(0)?, "book": r.get::<_, String>(1)?, "text": r.get::<_, String>(2)?,
+                        "title": r.get::<_, String>(3)?, "author": r.get::<_, String>(4)?
+                    }))
+                })
+                .map_err(err)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?
+        };
+        write_whole(&self.widgets.join("quotes.json"), serde_json::Value::Array(quotes).to_string().as_bytes())
     }
     pub(crate) fn db(&self) -> Result<MutexGuard<'_, Connection>> {
         self.db

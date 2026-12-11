@@ -10,8 +10,11 @@ declare global {
   interface Window { FolioWidget?: WidgetPort }
 }
 
-type ReadRequest = { kind: 'book'; id: string } | { kind: 'epub'; token: string; name: string } |
+/** A book to open; from the quote widget, with the quote (a reading item) to open at. */
+type ReadRequest = { kind: 'book'; id: string; item?: number } | { kind: 'epub'; token: string; name: string } |
   { kind: 'epub-error'; message: string }
+/** A collection's widget was tapped: the app shows that collection. */
+export const collectionRequests = new EventTarget()
 
 type ReaderTouch = { phase: 'down'; x: number; y: number } | { phase: 'end' }
 const readerTouches = new EventTarget()
@@ -55,6 +58,14 @@ export function listenForAndroidRead(open: (request: ReadRequest) => void) {
       return
     }
     if (request?.kind === 'update') { receiveUpdate(request); return }
+    if (request?.kind === 'quote' && typeof request.book === 'string' && /^[a-f0-9]{64}$/.test(request.book) && Number.isSafeInteger(request.item)) {
+      open({ kind: 'book', id: request.book, item: request.item })
+      return
+    }
+    if (request?.kind === 'collection' && typeof request.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(request.id)) {
+      collectionRequests.dispatchEvent(new CustomEvent('open', { detail: request.id }))
+      return
+    }
     if (request?.kind === 'book-file' && Number.isSafeInteger(request.request)) {
       bookFileReplies.dispatchEvent(new CustomEvent('reply', { detail: request }))
       return
@@ -89,20 +100,28 @@ export function refreshWidgets() {
 }
 
 /** The look of the cover widgets on the home screen. */
-export type WidgetStyle = 'plain' | 'wood' | 'gold' | 'book'
+/** The looks Configurações offers for every widget; "collection" is chosen
+ * per widget in Editar. */
+export type WidgetStyle = 'plain' | 'wood' | 'gold' | 'book' | 'open'
 const widgetStyleKey = 'codice.widgetStyle'
 /** Whether this device has cover widgets (Android). */
 export const widgetsAvailable = () => !!window.FolioWidget
 export function widgetStyle(): WidgetStyle {
   try {
     const saved = localStorage.getItem(widgetStyleKey)
-    return saved === 'plain' || saved === 'wood' || saved === 'book' ? saved : 'gold'
+    return saved === 'plain' || saved === 'wood' || saved === 'book' || saved === 'open' ? saved : 'gold'
   } catch { return 'gold' }
 }
 /** Android keeps the choice for the widgets and draws them again. */
 export function setWidgetStyle(style: WidgetStyle) {
   try { localStorage.setItem(widgetStyleKey, style) } catch { /* the widgets still change */ }
   window.FolioWidget?.postMessage('widget-' + style)
+}
+
+/** Turns the app on its side (the reader's rotation button) or back upright;
+ * otherwise it stays upright, whatever auto-rotate says. */
+export function setLandscape(on: boolean) {
+  window.FolioWidget?.postMessage(on ? 'orientation-landscape' : 'orientation-portrait')
 }
 
 /** Sends the app to the background, like Android's back on a main screen. */
