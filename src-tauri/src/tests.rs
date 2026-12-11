@@ -424,3 +424,27 @@ fn collections_join_across_devices() {
     let (after, _) = local_collections(&library).unwrap();
     assert!(after.collections.iter().all(|c| c.id != "c2") && after.members.iter().all(|m| m.collection != "c2"));
 }
+
+#[test]
+fn accepts_adobe_font_obfuscation_only() {
+    let encryption = |algorithm: &str| {
+        format!(
+            r#"<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+<enc:EncryptedData><enc:EncryptionMethod Algorithm="{algorithm}"/>
+<enc:CipherData><enc:CipherReference URI="fonts/a.ttf"/></enc:CipherData></enc:EncryptedData></encryption>"#
+        )
+    };
+    let adobe = encryption("http://ns.adobe.com/pdf/enc#RC");
+    archive::validate(&epub(&[("META-INF/encryption.xml", adobe.as_bytes())])).unwrap();
+    for other in ["http://www.idpf.org/2008/embedding", "http://www.w3.org/2001/04/xmlenc#aes128-cbc"] {
+        let file = encryption(other);
+        assert!(archive::validate(&epub(&[("META-INF/encryption.xml", file.as_bytes())])).is_err(), "{other}");
+    }
+}
+
+#[test]
+#[ignore = "precisa do EPUB em CODICE_EPUB"]
+fn validates_a_real_epub() {
+    let path = std::env::var("CODICE_EPUB").unwrap();
+    archive::validate(&std::fs::read(path).unwrap()).unwrap();
+}

@@ -805,3 +805,18 @@ dialog.book-page::backdrop { background: #000; }
   content: ""; position: absolute; left: -15%; right: 0; top: -12.6%; height: 14.5%;
   background: #2a170e; clip-path: polygon(0 66%, 58% 0, 59% 3%, 1% 70%); z-index: -1;
 }
+
+/* The library's selection (a long press on a book): the chosen covers
+   framed in gold, a round check on each cover. */
+.books article[data-picked] .book img, .books article[data-picked] .book .placeholder {
+  outline: 3px solid var(--gold); outline-offset: -3px; filter: brightness(.72);
+}
+.book-check {
+  position: absolute; top: 8px; left: 8px; z-index: 1; display: grid; place-items: center; width: 28px; height: 28px;
+  border-radius: 50%; border: 2px solid #f3d3a0; background: #0009; box-shadow: 0 2px 8px #0008; color: #2a1d0c;
+}
+.books article[data-picked] .book-check { background: var(--gold); border-color: var(--gold); }
+.library .book-check svg { width: 18px; height: 18px; stroke-width: 3; }
+.list .book-check { top: 4px; left: 4px; width: 22px; height: 22px; }
+.library .list .book-check svg { width: 14px; height: 14px; }
+.books .book { -webkit-touch-callout: none; user-select: none; }

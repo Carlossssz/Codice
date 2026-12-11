@@ -51,6 +51,16 @@ internal class BookFiles(private val activity: Activity, private val send: (Stri
 
     fun handle(request: JSONObject) {
         val id = request.optInt("request")
+        // Several books at once (the library's selection): only shared.
+        request.optJSONArray("books")?.let { list ->
+            val files = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.mapNotNull { item ->
+                val book = item.optString("id")
+                val file = File(activity.dataDir, "books/$book.epub")
+                if (Regex("^[a-f0-9]{64}$").matches(book) && file.isFile) file to fileName(item.optString("title")) else null
+            }
+            if (files.isEmpty()) fail(id, "Baixe os livros antes.") else shareAll(id, files)
+            return
+        }
         val book = request.optString("id")
         if (!Regex("^[a-f0-9]{64}$").matches(book)) { fail(id, "Livro inválido."); return }
         // Tauri's app_local_data_dir on Android is dataDir (see CoverWidgets).
@@ -107,24 +117,37 @@ internal class BookFiles(private val activity: Activity, private val send: (Stri
         }
     }
 
-    private fun share(request: Int, file: File, name: String) = worker.execute {
+    private fun share(request: Int, file: File, name: String) = shareAll(request, listOf(file to name))
+
+    private fun shareAll(request: Int, files: List<Pair<File, String>>) = worker.execute {
         try {
             // A copy named after the title, since the receiving app shows the
             // file name; the previous shares are cleared first.
             val folder = File(activity.cacheDir, "share").apply { mkdirs() }
             folder.listFiles()?.forEach { it.delete() }
-            val copy = File(folder, name)
-            file.copyTo(copy, overwrite = true)
-            val uri = FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", copy)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = MIME
-                putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TITLE, name)
-                clipData = ClipData.newRawUri(name, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val used = mutableSetOf<String>()
+            val uris = files.map { (file, name) ->
+                // Two books with the same title get "(2)", "(3)"… after it.
+                var unique = name
+                var n = 2
+                while (!used.add(unique.lowercase())) unique = name.removeSuffix(".epub") + " (${n++}).epub"
+                val copy = File(folder, unique)
+                file.copyTo(copy, overwrite = true)
+                unique to FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", copy)
             }
+            val intent = if (uris.size == 1) Intent(Intent.ACTION_SEND).apply {
+                putExtra(Intent.EXTRA_STREAM, uris[0].second)
+                putExtra(Intent.EXTRA_TITLE, uris[0].first)
+            } else Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris.map { it.second }))
+            }
+            intent.type = MIME
+            intent.clipData = ClipData.newRawUri(uris[0].first, uris[0].second).apply {
+                uris.drop(1).forEach { addItem(ClipData.Item(it.second)) }
+            }
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             activity.runOnUiThread {
-                activity.startActivity(Intent.createChooser(intent, "Compartilhar livro"))
+                activity.startActivity(Intent.createChooser(intent, if (uris.size == 1) "Compartilhar livro" else "Compartilhar livros"))
                 reply(request, "shared")
             }
         } catch (e: Exception) {

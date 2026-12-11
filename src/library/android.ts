@@ -145,6 +145,15 @@ export const bookFilesAvailable = () => !!window.FolioWidget
  * opens Android's share sheet with it (BookFiles.kt). Resolves with a
  * message for the reader, or empty once the share sheet is open. */
 export function bookFile(action: 'save' | 'share', id: string, title: string): Promise<string> {
+  return bookFileMessage({ action, id, title })
+}
+
+/** Opens Android's share sheet with several downloaded books at once. */
+export function shareBooks(books: { id: string; title: string }[]): Promise<string> {
+  return bookFileMessage({ action: 'share', books: books.map(({ id, title }) => ({ id, title })) })
+}
+
+function bookFileMessage(body: Record<string, unknown>): Promise<string> {
   const port = window.FolioWidget
   if (!port) return Promise.reject(new Error('Só no aplicativo Android.'))
   const request = ++bookFileRequest
@@ -158,6 +167,6 @@ export function bookFile(action: 'save' | 'share', id: string, title: string): P
       else reject(new Error(String(reply.message || 'Não foi possível usar o arquivo do livro.')))
     }
     bookFileReplies.addEventListener('reply', listener)
-    port.postMessage(JSON.stringify({ kind: 'book-file', request, action, id, title }))
+    port.postMessage(JSON.stringify({ kind: 'book-file', request, ...body }))
   })
 }

@@ -10,7 +10,7 @@ import { builtinFonts, deleteFont, importFont, pickFontFile, useUserFonts } from
 import { loadLibrary, updateBookDetails, updateLibrary, type BookDetails, type ReadingStatus, type ViewOptions } from "./libraryState";
 import { Icon } from "./Icon";
 import { PullToRefresh } from "./PullToRefresh";
-import { collectionRequests, refreshWidgets, sendAppToBackground, setWidgetStyle, widgetsAvailable, widgetStyle, type WidgetStyle } from "./android";
+import { bookFilesAvailable, collectionRequests, refreshWidgets, shareBooks, sendAppToBackground, setWidgetStyle, widgetsAvailable, widgetStyle, type WidgetStyle } from "./android";
 import { checkForUpdate, installUpdate, UpdateDialog, updatesAvailable, updateSummary, useAppUpdate, useInstalledVersion } from "./UpdateDialog";
 import { watchForUpdates } from "./updates";
 
@@ -136,6 +136,65 @@ export default function Library({ books, importing, opening, status, onImport, o
   const [collections, setCollections] = useState<Collection[]>([]);
   const [selected, setSelected] = useState("");
   const [actions, setActions] = useState<Book | null>(null);
+  // The books chosen with a long press, to share or remove their downloads
+  // together; null outside the selection.
+  const [picked, setPicked] = useState<Set<string> | null>(null);
+  const [removing, setRemoving] = useState<"" | "ask" | "busy">("");
+  const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
+  const pickedBooks = picked ? books.filter(book => picked.has(book.id)) : [];
+  const shareable = pickedBooks.filter(book => book.downloaded);
+  const removable = pickedBooks.filter(book => book.downloaded && book.onDrive);
+  function toggle(book: Book) {
+    setPicked(current => {
+      const next = new Set(current ?? []);
+      if (next.has(book.id)) next.delete(book.id); else next.add(book.id);
+      return next.size ? next : null;
+    });
+  }
+  // A press held a moment starts the selection with that book; moving the
+  // finger (scrolling) cancels it. Android's WebView sees the long press
+  // itself at about 500 ms and then cancels the pointer, so its contextmenu
+  // starts the selection too, whichever comes first.
+  function startPicking(book: Book) {
+    if (press.current) { clearTimeout(press.current.timer); press.current.fired = true; }
+    else press.current = { timer: 0, x: 0, y: 0, fired: true };
+    if (picked) return;
+    navigator.vibrate?.(20);
+    setPicked(new Set([book.id]));
+  }
+  const longPress = (book: Book) => ({
+    onPointerDown: (e: React.PointerEvent) => {
+      press.current = null; // a new touch: the long press before it is over
+      if (picked || (e.pointerType === "mouse" && e.button !== 0)) return;
+      const state = { timer: 0, x: e.clientX, y: e.clientY, fired: false };
+      state.timer = window.setTimeout(() => startPicking(book), 400);
+      press.current = state;
+    },
+    onPointerMove: (e: React.PointerEvent) => {
+      const state = press.current;
+      if (state && !state.fired && Math.hypot(e.clientX - state.x, e.clientY - state.y) > 10) { clearTimeout(state.timer); press.current = null; }
+    },
+    onPointerUp: () => { if (press.current && !press.current.fired) { clearTimeout(press.current.timer); press.current = null; } },
+    onPointerCancel: () => { if (press.current && !press.current.fired) { clearTimeout(press.current.timer); press.current = null; } },
+    onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); if (!picked) startPicking(book); },
+  });
+  async function shareChosen() {
+    if (!shareable.length) { onNotice("Baixe os livros antes de compartilhar."); return; }
+    try {
+      await shareBooks(shareable);
+      const left = pickedBooks.length - shareable.length;
+      if (left) onNotice(left === 1 ? "1 livro não baixado ficou de fora." : left + " livros não baixados ficaram de fora.");
+    } catch (cause) { onNotice(cause instanceof Error ? cause.message : String(cause)); }
+  }
+  async function removeChosen() {
+    setRemoving("busy");
+    try {
+      for (const book of removable) await onRemoveDownload(book);
+      onNotice(removable.length === 1 ? "Download removido." : removable.length + " downloads removidos.");
+      setPicked(null);
+    } catch (cause) { onNotice(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setRemoving(""); }
+  }
   const [error, setError] = useState("");
   useEffect(() => { setDetails(loadLibrary().books ?? {}); }, [books]);
   const refreshCollections = async () => {
@@ -187,9 +246,15 @@ export default function Library({ books, importing, opening, status, onImport, o
     const progress = details[book.id]?.progress;
     const read = statusOf(book) === "Lidos";
     const loading = downloads[book.id];
-    return <article key={book.id}>
-      <button className="book" disabled={opening} data-preview={(separated && !book.downloaded) || undefined}
-        aria-label={book.downloaded ? undefined : book.title + (loading == null ? ", no Google Drive, toque para baixar" : ", baixando " + loading + "%")} onClick={() => onOpen(book)}>
+    const chosen = picked?.has(book.id);
+    return <article key={book.id} data-picked={chosen || undefined}>
+      <button className="book" disabled={opening} data-preview={(separated && !book.downloaded) || undefined} aria-pressed={picked ? !!chosen : undefined}
+        {...longPress(book)}
+        aria-label={book.downloaded ? undefined : book.title + (loading == null ? ", no Google Drive, toque para baixar" : ", baixando " + loading + "%")} onClick={() => {
+          if (press.current?.fired) { press.current = null; return; }
+          if (picked) toggle(book); else onOpen(book);
+        }}>
+        {picked && <span className="book-check" aria-hidden="true">{chosen && <Icon name="tick"/>}</span>}
         {book.cover ? <img alt="" src={book.cover} loading="lazy"/> :
           <span className="placeholder" aria-hidden="true">{book.title.slice(0, 1)}</span>}
         {!book.downloaded && <span className="book-cloud" title={loading == null ? "No Google Drive, toque para baixar" : "Baixando…"} data-loading={loading == null ? undefined : loading > 0 ? "progress" : "waiting"}>
@@ -200,7 +265,7 @@ export default function Library({ books, importing, opening, status, onImport, o
         {read && book.downloaded && <span className="book-read" aria-hidden="true"><span>Lido</span></span>}
         <span className="book-info"><strong>{book.title}</strong><em>{authorOf(book)}</em></span>
       </button>
-      <button className="edit icon-button" aria-label={"Opções de " + book.title} onClick={() => { setError(""); setActions(book); }}><Icon name="more"/></button>
+      {picked ? <span aria-hidden="true"/> : <button className="edit icon-button" aria-label={"Opções de " + book.title} onClick={() => { setError(""); setActions(book); }}><Icon name="more"/></button>}
       {read ? <div className="book-progress book-finished"><Icon name="check"/>
         <span>Lido</span>
       </div> : progress != null && <div className="book-progress">
@@ -221,7 +286,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     } catch (e) { setError(String(e)); return false; }
   }
   function navigate(next: Section) {
-    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showWidgetSettings(false); setFontNotice(""); setSection(next); setGroup(""); setSelected(""); search(""); setFilter("Todos"); drawer.current?.close();
+    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showWidgetSettings(false); setFontNotice(""); setSection(next); setGroup(""); setSelected(""); search(""); setFilter("Todos"); setPicked(null); drawer.current?.close();
   }
   // Android's back steps back toward the Biblioteca: first an open sheet or
   // menu, then a page inside Configurações, an author or a collection, then
@@ -232,6 +297,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
     if (popover) popover.hidePopover();
     else if (dialogs.length) dialogs.item(dialogs.length - 1).requestClose();
+    else if (picked) setPicked(null);
     else if (appearanceSettings) showAppearanceSettings(false);
     else if (showingFonts) { showFontSettings(false); setFontNotice(""); }
     else if (showingAccount) showAccountSettings(false);
@@ -262,6 +328,13 @@ export default function Library({ books, importing, opening, status, onImport, o
       e.preventDefault();
       if (!importing && !onReturnToReader) onImport(Array.from(e.dataTransfer.files));
     }}>
+      {picked ? <header className="topbar selection-bar">
+        <button className="icon-button" aria-label="Cancelar seleção" onClick={() => setPicked(null)}><Icon name="close"/></button>
+        <h1>{picked.size === 1 ? "1 selecionado" : picked.size + " selecionados"}</h1>
+        {bookFilesAvailable() && <button className="icon-button top-actions" aria-label="Compartilhar" onClick={() => void shareChosen()}><Icon name="share"/></button>}
+        {removable.length > 0 && <button className={"icon-button" + (bookFilesAvailable() ? "" : " top-actions")} aria-label="Remover download"
+          onClick={() => setRemoving("ask")}><Icon name="cloudOff"/></button>}
+      </header> :
       <header className="topbar">
         <button className="icon-button" aria-label={onReturnToReader ? "Voltar ao livro" : appearanceSettings || showingFonts || showingAccount || showingWidget ? "Voltar às configurações" :
           showingSettings ? "Voltar à biblioteca" : "Abrir menu lateral"}
@@ -297,7 +370,7 @@ export default function Library({ books, importing, opening, status, onImport, o
         <input ref={picker} type="file" hidden multiple accept={/Android/i.test(navigator.userAgent) ? "application/epub+zip" : ".epub"} onChange={e => {
           onImport(Array.from(e.target.files ?? [])); e.target.value = "";
         }}/>
-      </header>
+      </header>}
       <dialog ref={drawer} className="library-drawer" aria-label="Seções da biblioteca"
         onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
         <nav aria-label="Seções">
@@ -493,6 +566,19 @@ export default function Library({ books, importing, opening, status, onImport, o
         {error && !actions && <p role="alert">{error}</p>}
       </main>
       <UpdateDialog/>
+      {removing && <dialog className="book-sheet book-actions" aria-label="Remover downloads"
+        ref={el => { if (el && !el.open) el.showModal(); }}
+        onCancel={e => { e.preventDefault(); if (removing !== "busy") setRemoving(""); }}
+        onClick={e => { if (removing !== "busy" && e.target === e.currentTarget) setRemoving(""); }}>
+        <div className="sheet-content">
+          <header className="sheet-header"><h2>{removable.length === 1 ? "Remover download?" : `Remover ${removable.length} downloads?`}</h2></header>
+          <p className="sheet-text">{removable.length === 1 ? `O arquivo de “${removable[0].title}” sai` : "Os arquivos saem"} deste aparelho e continuam no Google Drive. O progresso, os marcadores e as citações ficam salvos; para ler de novo, toque no livro para baixá-lo.{removable.length < pickedBooks.length ? " Livros que não estão no Google Drive ou não foram baixados ficam como estão." : ""}</p>
+          <div className="collection-buttons">
+            <button disabled={removing === "busy"} onClick={() => setRemoving("")}>Cancelar</button>
+            <button className="collection-primary" disabled={removing === "busy"} onClick={() => void removeChosen()}>Remover download</button>
+          </div>
+        </div>
+      </dialog>}
       {actions && <BookPage key={actions.id} book={actions} favorite={!!details[actions.id]?.favorite} status={statusOf(actions)}
         progress={details[actions.id]?.progress} collections={collections} refreshCollections={refreshCollections}
         onClose={() => setActions(null)} onRead={() => onOpen(actions)} onEdit={() => onEdit(actions)} onNotice={onNotice}

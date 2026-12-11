@@ -6,6 +6,8 @@ pub const MAX_INPUT: usize = 64 << 20;
 const MAX_EXPANDED: u64 = 256 << 20;
 const MAX_ENTRY: u64 = 32 << 20;
 type Archive<'a> = ZipArchive<Cursor<&'a [u8]>>;
+/// Adobe's font obfuscation, the only "encryption" the engine undoes.
+const ADOBE_FONTS: &str = "http://ns.adobe.com/pdf/enc#RC";
 
 fn xml(archive: &mut Archive<'_>, name: &str) -> Result<String, String> {
     let file = archive
@@ -60,7 +62,25 @@ pub fn validate(bytes: &[u8]) -> Result<(), String> {
         return Err("Tipo de publicação inválido.".into());
     }
     if names.contains("META-INF/encryption.xml") {
-        return Err("Esta versão não abre EPUBs com recursos cifrados ou fontes ofuscadas.".into());
+        // Fonts obfuscated the Adobe way are undone by the engine
+        // (EncryptedDataContainer, keyed by the book's identifier); any other
+        // method (IDPF's obfuscation, DRM) makes it show a warning instead of
+        // the book, so those stay refused.
+        let encryption = xml(&mut archive, "META-INF/encryption.xml")?;
+        let doc = roxmltree::Document::parse(&encryption).map_err(|_| "Arquivo de criptografia inválido.")?;
+        let methods: Vec<_> = doc
+            .descendants()
+            .filter(|n| n.tag_name().name() == "EncryptedData")
+            .map(|data| {
+                data.descendants()
+                    .find(|n| n.tag_name().name() == "EncryptionMethod")
+                    .and_then(|n| n.attribute("Algorithm"))
+                    .unwrap_or("")
+            })
+            .collect();
+        if methods.iter().any(|m| *m != ADOBE_FONTS) {
+            return Err("Esta versão não abre EPUBs com DRM ou com recursos cifrados.".into());
+        }
     }
     let container = xml(&mut archive, "META-INF/container.xml")?;
     let doc = roxmltree::Document::parse(&container).map_err(|_| "Container EPUB inválido.")?;
