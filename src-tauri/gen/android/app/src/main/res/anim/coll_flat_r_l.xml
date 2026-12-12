@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gerado por scripts/widget-collection.mjs. O livro desenhado no lugar r
+     parte de onde estava (l) e vai até lá. -->
+<set xmlns:android="http://schemas.android.com/apk/res/android" android:shareInterpolator="false" android:duration="420">
+    <!-- Por trás do livro da frente, um pouco menor no caminho. -->
+    <scale android:fromXScale="1" android:toXScale="0.86" android:fromYScale="1" android:toYScale="0.86"
+        android:pivotX="70.160%" android:pivotY="48.244%" android:duration="420" android:interpolator="@anim/coll_arc" />
+    <rotate android:fromDegrees="-20" android:toDegrees="0" android:pivotX="70.160%" android:pivotY="48.244%"
+        android:duration="420" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+    <scale android:fromXScale="1" android:toXScale="1" android:fromYScale="1" android:toYScale="1"
+        android:pivotX="70.160%" android:pivotY="48.244%" android:duration="420" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+    <translate android:fromXDelta="-40.320%" android:toXDelta="0"
+        android:duration="420" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
+    <translate android:fromYDelta="0" android:toYDelta="-4%" android:duration="420" android:interpolator="@anim/coll_arc" />
+</set>

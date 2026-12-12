@@ -166,7 +166,7 @@ export function BookPortal({ paper, ink, leaving, status, error, onBack, intro =
       const size = pw * 0.08
       g.font = `italic ${size}px ${serif}`
       const lines: string[] = []
-      for (const part of title.trim().split(/s+/).filter(Boolean)) {
+      for (const part of title.trim().split(/\s+/).filter(Boolean)) {
         const line = lines.length ? lines[lines.length - 1] + ' ' + part : part
         if (lines.length && g.measureText(line).width <= pw * 0.76) lines[lines.length - 1] = line
         else lines.push(part)

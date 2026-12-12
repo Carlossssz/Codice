@@ -57,6 +57,10 @@
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_cover_2" />
         </receiver>
+        <receiver android:name=".ReadingProvider" android:exported="false" android:label="@string/reading_widget">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_reading" />
+        </receiver>
         <receiver android:name=".QuoteProvider" android:exported="false" android:label="@string/quote_widget">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quote" />

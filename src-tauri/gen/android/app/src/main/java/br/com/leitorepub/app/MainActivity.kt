@@ -117,11 +117,11 @@ class MainActivity : TauriActivity() {
         if (!CoverWidgets.owned(this, widget)) return
         if (CoverWidgets.showsCollection(this, widget)) {
           // A collection's widget opens the collection in the app or, if so
-          // chosen in Editar, the book in front (place 1).
+          // chosen in Editar, the book in front (after the widget turned).
           val id = CoverWidgets.collection(this, widget)
           val front = if (CoverWidgets.collectionTap(this, widget) != "book") null
             else CoverWidgets.collections(this).firstOrNull { it.id == id }
-              ?.let { shelf -> CoverWidgets.shownBooks(this, widget, shelf).firstOrNull { it.isNotEmpty() } }
+              ?.let { shelf -> CoverWidgets.placedBooks(this, widget, shelf).firstOrNull { it.isNotEmpty() } }
           if (front != null) queueRead(front)
           else id?.takeIf { Regex("^[A-Za-z0-9_-]{1,80}$").matches(it) }
             ?.let { queueRead("""{"kind":"collection","id":"$it"}""") }
@@ -166,6 +166,10 @@ class MainActivity : TauriActivity() {
         // sensor finds, and back.
         "orientation-landscape" -> requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         "orientation-portrait" -> requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        // "+10 min de tela": the reader keeps the screen on while a book is
+        // open, and lets it go after a while without a touch (keepAwake.ts).
+        "screen-awake-on" -> window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        "screen-awake-off" -> window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         "widget-plain", "widget-wood", "widget-gold", "widget-book", "widget-open" -> {
           CoverWidgets.setStyle(this, message.data!!.removePrefix("widget-"))
           CoverWidgets.refresh(this)

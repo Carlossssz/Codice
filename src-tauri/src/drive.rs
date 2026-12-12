@@ -22,7 +22,7 @@ use std::{
 use tauri::{ipc::Channel, Manager, State};
 use tempfile::NamedTempFile;
 
-use crate::{archive, drive_data as data, feed, library::Library};
+use crate::{archive, drive_data as data, feed, library::Library, reading_sessions as sessions};
 
 pub(crate) type Result<T> = std::result::Result<T, String>;
 
@@ -499,15 +499,18 @@ pub struct SyncReport {
 }
 
 /// The hidden files on Drive, by name ("<book>.details", "<book>.state",
-/// "<book>.items", "colors", "collections"), with their id and version.
+/// "<book>.items", "<book>.sessions", "colors", "collections"), with their id
+/// and version.
 type Hidden = HashMap<String, (String, Option<String>)>;
+/// The kinds of hidden file each book has.
+pub(crate) const BOOK_FILES: [&str; 4] = ["details", "state", "items", "sessions"];
 
 fn hidden_name(file: &RemoteFile) -> Option<(String, Option<String>)> {
     let kind = file.properties.get("codice")?;
     if kind == "colors" || kind == "collections" {
         return Some((kind.clone(), None));
     }
-    if !["details", "state", "items"].contains(&kind.as_str()) {
+    if !BOOK_FILES.contains(&kind.as_str()) {
         return None;
     }
     let sha = file.properties.get("sha").filter(|sha| valid_id(sha).is_ok())?;
@@ -748,7 +751,7 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
         .filter(|book| book.account.as_deref() == Some(account) && (remote_books.contains_key(&book.id) || uploaded.contains(&book.id)))
         .collect();
     let done = in_parallel(&books, |book| {
-        let mut files: Hidden = ["details", "state", "items"]
+        let mut files: Hidden = BOOK_FILES
             .iter()
             .filter_map(|kind| {
                 let name = format!("{}.{kind}", book.id);
@@ -871,6 +874,30 @@ fn sync_book(client: &Client, library: &Library, account: &str, hidden: &mut Hid
         let (joined, _) = data::local_items(library, &book.id)?;
         put(client, library, account, hidden, &name, &joined)?;
         data::items_sent(library, &joined)?;
+    }
+    // Reading sessions: both copies join, like quotes.
+    let name = format!("{}.sessions", book.id);
+    let (mine, dirty) = sessions::local_sessions(library, &book.id)?;
+    let remote = hidden.get(&name).cloned();
+    let step = data::step(!mine.sessions.is_empty(), dirty, remote.as_ref().map(|(_, v)| v.as_deref()), known(library, account, &name)?.as_deref());
+    let mut send = step == data::Step::Send;
+    if step == data::Step::Fetch {
+        let (id, version) = remote.unwrap_or_default();
+        let theirs: sessions::SessionsData = client.fetch(&id)?;
+        if theirs.id == book.id {
+            sessions::apply_sessions(library, &theirs)?;
+            let (joined, _) = sessions::local_sessions(library, &book.id)?;
+            send = joined.sessions != theirs.sessions;
+            if !send {
+                sessions::sessions_sent(library, &joined)?;
+            }
+        }
+        remember(library, account, &name, &id, version.as_deref())?;
+    }
+    if send {
+        let (joined, _) = sessions::local_sessions(library, &book.id)?;
+        put(client, library, account, hidden, &name, &joined)?;
+        sessions::sessions_sent(library, &joined)?;
     }
     if reading {
         report.reading += 1;
@@ -1107,7 +1134,7 @@ pub(crate) fn pending(library: &Library) -> Result<bool> {
         .db()?
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM cloud) AND (
-                EXISTS(SELECT 1 FROM drive_trash) OR EXISTS(SELECT 1 FROM books WHERE drive_meta_dirty=1 OR items_dirty=1)
+                EXISTS(SELECT 1 FROM drive_trash) OR EXISTS(SELECT 1 FROM books WHERE drive_meta_dirty=1 OR items_dirty=1 OR sessions_dirty=1)
                 OR EXISTS(SELECT 1 FROM book_state WHERE dirty=1) OR EXISTS(SELECT 1 FROM preferences WHERE colors_dirty=1)
                 OR EXISTS(SELECT 1 FROM collections_sync WHERE dirty=1))",
             [],

@@ -20,6 +20,9 @@ import { BookPortal, exitTime } from './BookPortal'
 import { SelectionMenu } from './SelectionMenu'
 import { bindPageSelection, boxesOf, locate, type PageSelection } from './selection'
 import { bindPageZoom } from './pageZoom'
+import { useReadingSession } from './readingSession'
+import { useKeepAwake } from './keepAwake'
+import { GoalCountdown } from './GoalCountdown'
 import './reader.css'
 
 export type ReaderProps = {
@@ -132,6 +135,11 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   useEffect(() => {
     if (typeof progress === 'number' && !scrubbing) onProgress?.(progress)
   }, [progress, onProgress, scrubbing])
+  // Time reading and pages turned, for the statistics (not while dragging
+  // the slider through the book).
+  const sessionTracker = useReadingSession(bookId, session && ready && !scrubbing ? { page, total, columns } : null)
+  // The screen stays on while reading, if so chosen in Configurações.
+  useKeepAwake(page)
   useEffect(() => {
     let active = true
     listReadingItems(bookId).then(value => {
@@ -680,6 +688,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       {(!controls || panel === 'appearance') && seekPosition && <span className="reader-fullscreen-count" style={{ color: prefs.ink, backgroundColor: prefs.paper }}>
         {seekPosition.page} / {seekPosition.total}
       </span>}
+      {(!controls || panel === 'appearance') && seekPosition && <GoalCountdown tracker={sessionTracker} ink={prefs.ink} paper={prefs.paper}/>}
     </div>
     {notice && <p className="reader-notice" role="status">{notice}</p>}
     {selection && <SelectionMenu text={selection.text} disabled={!itemsReady || savingItem} error={itemsError}

@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { receiveUpdate } from './updates'
+import { loadSessions } from './readingStats'
+import { goalHistory, widgetData } from './readingGoal'
 
 interface WidgetPort {
   postMessage(message: string): void
@@ -96,7 +98,9 @@ export function listenForAndroidRead(open: (request: ReadRequest) => void) {
 export function refreshWidgets() {
   const port = window.FolioWidget
   if (!port) return
-  invoke('widget_snapshot').catch(() => undefined).finally(() => port.postMessage('refresh'))
+  // The reading goal widget draws from the days read and the goals.
+  loadSessions().catch(() => []).then(sessions => invoke('widget_snapshot', { reading: widgetData(sessions, goalHistory()) }))
+    .catch(() => undefined).finally(() => port.postMessage('refresh'))
 }
 
 /** The look of the cover widgets on the home screen. */

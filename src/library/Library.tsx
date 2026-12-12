@@ -6,6 +6,8 @@ import { onBackButtonPress } from "@tauri-apps/api/app";
 import { CollectionBar, CollectionTiles, listCollections, type Collection } from "./Collections";
 import { BookPage } from "./BookPage";
 import { openingAnimation, setOpeningAnimation } from "../reader/portalSetting";
+import { useKeepAwakeChoice } from "../reader/keepAwake";
+import { GoalCard, ReadingTime } from "./ReadingTime";
 import { builtinFonts, deleteFont, importFont, pickFontFile, useUserFonts } from "../reader/fonts";
 import { loadLibrary, updateBookDetails, updateLibrary, type BookDetails, type ReadingStatus, type ViewOptions } from "./libraryState";
 import { Icon } from "./Icon";
@@ -17,6 +19,12 @@ import { watchForUpdates } from "./updates";
 const separateKey = "codice.separateRemote";
 /** Whether books only in Google Drive come last, grey, under their own
  * marker (the default), or mixed with the others. Kept on the device. */
+// Ordered by collection, Recentes and Todos os livros sit in one block that
+// opens and closes; closed until opened, and then as it was left.
+const highlightsKey = "codice.collectionHighlights";
+function highlightsOpen() {
+  try { return localStorage.getItem(highlightsKey) === "open"; } catch { return false; }
+}
 function separateRemote() {
   try { return localStorage.getItem(separateKey) !== "off"; } catch { return true; }
 }
@@ -36,7 +44,7 @@ const AppearancePresets = lazy(() => import("../reader/AppearancePresets").then(
 
 const sections = [
   ["Biblioteca", "library"], ["Favoritos", "heart"], ["Para ler", "bookmark"], ["Lidos", "check"],
-  ["Autores", "person"], ["Coleções", "folder"], ["Configurações", "settings"],
+  ["Autores", "person"], ["Coleções", "folder"], ["Tempo de leitura", "clock"], ["Configurações", "settings"],
 ] as const;
 type Section = typeof sections[number][0];
 const readingStatuses = ["Para ler", "Em leitura", "Lidos"] as const;
@@ -48,6 +56,7 @@ const orders = [
   { value: "added", label: "Mais recentes" },
   { value: "title", label: "Título" },
   { value: "author", label: "Autor" },
+  { value: "collection", label: "Coleção" },
   { value: "progress-desc", label: "Porcentagem lida", compactLabel: "% lida", icon: <Icon name="sortUp"/>,
     ariaLabel: "Porcentagem lida, mais lidos primeiro" },
   { value: "progress-asc", label: "Porcentagem lida", compactLabel: "% lida", icon: <Icon name="sortDown"/>,
@@ -108,7 +117,13 @@ export default function Library({ books, importing, opening, status, onImport, o
     try { await run(); } finally { setAccountBusy(false); }
   }
   const [animatedOpening, setAnimatedOpening] = useState(openingAnimation);
+  const [screenOn, setScreenOn] = useKeepAwakeChoice();
   const [separated, setSeparated] = useState(separateRemote);
+  const [highlights, setHighlights] = useState(highlightsOpen);
+  function toggleHighlights() {
+    setHighlights(!highlights);
+    try { localStorage.setItem(highlightsKey, highlights ? "closed" : "open"); } catch { /* stays for this session */ }
+  }
   const { update } = useAppUpdate();
   const installedVersion = useInstalledVersion();
   useEffect(() => { watchForUpdates(); }, []);
@@ -236,10 +251,34 @@ export default function Library({ books, importing, opening, status, onImport, o
     const direction = order === "progress-asc" ? 1 : -1;
     filtered.sort((a, b) => direction * ((details[a.id]?.progress ?? 0) - (details[b.id]?.progress ?? 0)));
   }
+  // By collection: first, smaller, the last 10 books opened (the books come
+  // in order of activity, the last opened first; a book with a position was
+  // opened) and all books; then one shelf per collection, in the order of
+  // Coleções, and the books in none at the end. A book in two collections is
+  // on both. Books not downloaded stay with their collection.
+  const byCollection = order === "collection" && section !== "Coleções";
+  // By author (outside Autores, which has its own list): one shelf per
+  // author, in alphabetical order, the books by title.
+  const byAuthor = order === "author" && !grouping;
+  const authorShelves = byAuthor ? [...new Set(filtered.map(authorOf))].sort((a, b) => a.localeCompare(b, "pt")).map(name => ({
+    key: "author:" + name, name, icon: "person" as const,
+    books: filtered.filter(book => authorOf(book) === name).sort((a, b) => a.title.localeCompare(b.title, "pt")),
+  })) : [];
+  const shelves: { key: string; name: string; icon: "clock" | "library" | "folder" | "person"; small?: boolean; books: Book[] }[] = byAuthor ? authorShelves : byCollection ? [
+    { key: "recent", name: "Recentes", icon: "clock" as const, small: true, books: filtered.filter(book => book.cfi).slice(0, 10) },
+    { key: "all", name: "Todos os livros", icon: "library" as const, small: true, books: filtered },
+    ...collections.map(collection => ({ key: collection.id, name: collection.name, icon: "folder" as const, books: filtered.filter(book => collection.books.includes(book.id)) })),
+    { key: "", name: "Sem coleção", icon: "folder" as const, books: filtered.filter(book => !collections.some(collection => collection.books.includes(book.id))) },
+  ].filter(shelf => shelf.books.length) : [];
   // Books only in Google Drive come last, under their own marker, unless
-  // that was turned off in Configurações.
-  const local = separated ? filtered.filter(book => book.downloaded) : filtered;
-  const remote = separated ? filtered.filter(book => !book.downloaded) : [];
+  // that was turned off in Configurações or the books go by collection.
+  const separate = separated && !byCollection && !byAuthor;
+  const shelfView = (shelf: typeof shelves[number]) => <section key={shelf.key} className="books-shelf" data-small={shelf.small || undefined} aria-label={shelf.name}>
+    <h2 className="books-divider"><Icon name={shelf.icon}/>{shelf.name} <span>{shelf.books.length}</span></h2>
+    <div className={view.mode === "list" ? "books list books-column" : "books books-three books-row"}>{shelf.books.map(card)}</div>
+  </section>;
+  const local = separate ? filtered.filter(book => book.downloaded) : filtered;
+  const remote = separate ? filtered.filter(book => !book.downloaded) : [];
   const groups = [...new Set(filtered.map(groupOf))].sort((a, b) => a.localeCompare(b, "pt"));
   const shelfClass = view.mode === "list" ? "books list" : view.mode === "gridThree" ? "books books-three" : "books";
   const card = (book: Book) => {
@@ -248,7 +287,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     const loading = downloads[book.id];
     const chosen = picked?.has(book.id);
     return <article key={book.id} data-picked={chosen || undefined}>
-      <button className="book" disabled={opening} data-preview={(separated && !book.downloaded) || undefined} aria-pressed={picked ? !!chosen : undefined}
+      <button className="book" disabled={opening} data-preview={(separate && !book.downloaded) || undefined} aria-pressed={picked ? !!chosen : undefined}
         {...longPress(book)}
         aria-label={book.downloaded ? undefined : book.title + (loading == null ? ", no Google Drive, toque para baixar" : ", baixando " + loading + "%")} onClick={() => {
           if (press.current?.fired) { press.current = null; return; }
@@ -353,7 +392,7 @@ export default function Library({ books, importing, opening, status, onImport, o
         {syncing && !showingAppearance && !showingSettings && <span className="title-sync" role="status" aria-label="Sincronizando com o Google Drive">
           <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" pathLength="100" strokeDasharray="28 100"/></svg>
         </span>}
-        {!showingAppearance && !showingSettings && <button className="icon-button top-actions" aria-label="Mais opções" popoverTarget="library-import"
+        {!showingAppearance && !showingSettings && section !== "Tempo de leitura" && <button className="icon-button top-actions" aria-label="Mais opções" popoverTarget="library-import"
           onClick={e => {
             const bounds = e.currentTarget.getBoundingClientRect();
             importMenu.current?.style.setProperty("--menu-top", bounds.bottom + "px");
@@ -375,7 +414,7 @@ export default function Library({ books, importing, opening, status, onImport, o
         onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
         <nav aria-label="Seções">
           {sections.map(([name, icon]) => <button key={name} aria-current={section === name ? "page" : undefined}
-            onClick={() => navigate(name)}><Icon name={icon}/>{name}</button>)}
+            data-end={name === "Tempo de leitura" || undefined} onClick={() => navigate(name)}><Icon name={icon}/>{name}</button>)}
         </nav>
       </dialog>
       <main className="shelf">
@@ -433,7 +472,7 @@ export default function Library({ books, importing, opening, status, onImport, o
             </div>
             <p className="settings-notice">Vale para todas as capas na tela inicial. Para mudar o modelo, girar ou espelhar só uma delas, segure o widget e toque em Editar.</p>
           </section>
-        </div> : showingFonts ? <div className="settings">
+        </div> : section === "Tempo de leitura" ? <ReadingTime/> : showingFonts ? <div className="settings">
           <section aria-label="Fontes">
             <div className="settings-card">
               {builtinFonts.map(font => <div key={font.value} className="settings-font">
@@ -497,6 +536,12 @@ export default function Library({ books, importing, opening, status, onImport, o
                 <span className="settings-label">Fontes<small>Importar e excluir fontes</small></span>
                 <Icon name="forward"/>
               </button>
+              {widgetsAvailable() && <button className="settings-link" role="switch" aria-checked={screenOn}
+                onClick={() => setScreenOn(!screenOn)}>
+                <span className="settings-icon"><Icon name="screenOn"/></span>
+                <span className="settings-label">+10 min de tela<small>Lendo, a tela só apaga depois de 10 min sem tocar</small></span>
+                <span className="settings-switch" aria-hidden="true"/>
+              </button>}
             </div>
           </section>
           {widgetsAvailable() && <section aria-labelledby="library-settings-look">
@@ -528,6 +573,7 @@ export default function Library({ books, importing, opening, status, onImport, o
         </div> : <>
           {account && <PullToRefresh onRefresh={onSync}/>}
           {openCollection && <CollectionBar books={books} collection={openCollection} close={() => setSelected("")} refresh={refreshCollections}/>}
+          {section === "Biblioteca" && !query && <GoalCard onOpen={() => navigate("Tempo de leitura")}/>}
           {!collectionTiles && <>
           <label className="library-search"><Icon name="search"/><input type="search" aria-label="Buscar na biblioteca"
             placeholder="Buscar na biblioteca" value={query} onChange={e => search(e.target.value)}/></label>
@@ -557,7 +603,15 @@ export default function Library({ books, importing, opening, status, onImport, o
             {books.length > 0 && openCollection && !openCollection.books.length && <p>Toque em “Adicionar livros” ou abra a página de um livro pelo ⋮.</p>}
           </div> : grouping && !group ? <ul className="library-groups">
             {groups.map(name => <li key={name}><button onClick={() => setGroup(name)}>{name} <span>{filtered.filter(book => groupOf(book) === name).length}</span></button></li>)}
-          </ul> : <>
+          </ul> : byAuthor ? shelves.map(shelfView) : byCollection ? <>
+            <div className="books-highlights" data-open={highlights || undefined}>
+              <button type="button" className="books-highlights-toggle" aria-expanded={highlights} onClick={toggleHighlights}>
+                <Icon name="library"/><span>Recentes e todos os livros</span><Icon name="forward"/>
+              </button>
+              {highlights && shelves.filter(shelf => shelf.small).map(shelfView)}
+            </div>
+            {shelves.filter(shelf => !shelf.small).map(shelfView)}
+          </> : <>
             {local.length > 0 && <div className={shelfClass}>{local.map(card)}</div>}
             {remote.length > 0 && local.length > 0 && <h2 className="books-divider"><Icon name="cloud"/>Não baixados <span>{remote.length}</span></h2>}
             {remote.length > 0 && <div className={shelfClass}>{remote.map(card)}</div>}

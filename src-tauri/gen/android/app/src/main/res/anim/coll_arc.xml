@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gerado por scripts/widget-collection.mjs: vai e volta uma vez (o arco do
+     livro que cruza por trás). -->
+<cycleInterpolator xmlns:android="http://schemas.android.com/apk/res/android" android:cycles="0.5" />

@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gerado por scripts/widget-collection.mjs: o widget Coleção que gira
+     (CoverWidgets.renderCollection). Cada camada mostra o livro que chegou a
+     um lugar vindo de outro e o anima de lá; só uma camada por lugar aparece.
+     De baixo para cima: as duas que cruzam por trás, as duas que vão para
+     trás e as duas que vêm para a frente. Por cima, os três lugares de toque. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/collection_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+    <ViewFlipper
+        android:id="@+id/flip_l_r"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:animateFirstView="false"
+        android:inAnimation="@anim/coll_flat_l_r">
+        <ImageView android:id="@+id/img_l_r" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" />
+    </ViewFlipper>
+    <ViewFlipper
+        android:id="@+id/flip_r_l"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:animateFirstView="false"
+        android:inAnimation="@anim/coll_flat_r_l">
+        <ImageView android:id="@+id/img_r_l" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" />
+    </ViewFlipper>
+    <ViewFlipper
+        android:id="@+id/flip_r_f"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:animateFirstView="false"
+        android:inAnimation="@anim/coll_flat_r_f">
+        <ImageView android:id="@+id/img_r_f" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" />
+    </ViewFlipper>
+    <ViewFlipper
+        android:id="@+id/flip_l_f"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:animateFirstView="false"
+        android:inAnimation="@anim/coll_flat_l_f">
+        <ImageView android:id="@+id/img_l_f" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" />
+    </ViewFlipper>
+    <ViewFlipper
+        android:id="@+id/flip_f_l"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:animateFirstView="false"
+        android:inAnimation="@anim/coll_flat_f_l">
+        <ImageView android:id="@+id/img_f_l" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" />
+    </ViewFlipper>
+    <ViewFlipper
+        android:id="@+id/flip_f_r"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipChildren="false"
+        android:animateFirstView="false"
+        android:inAnimation="@anim/coll_flat_f_r">
+        <ImageView android:id="@+id/img_f_r" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" />
+    </ViewFlipper>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal">
+        <FrameLayout android:id="@+id/zone_left" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="26" />
+        <FrameLayout android:id="@+id/zone_front" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="48" />
+        <FrameLayout android:id="@+id/zone_right" android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="26" />
+    </LinearLayout>
+</FrameLayout>

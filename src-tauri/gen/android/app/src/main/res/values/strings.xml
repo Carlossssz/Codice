@@ -45,6 +45,8 @@
     <string name="widget_collection_tap_collection">Abrir a coleção</string>
     <string name="widget_collection_tap_book">Abrir o livro 1</string>
     <string name="quote_widget">Citação</string>
+    <string name="reading_widget">Meta de leitura</string>
+    <string name="reading_widget_description">Hoje %1$d de %2$d minutos; %3$d dias seguidos com a meta cumprida</string>
     <string name="quote_choose">Escolher citação</string>
     <string name="quote_edit">Editar citação</string>
     <string name="quote_colors">Cores</string>

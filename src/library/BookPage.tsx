@@ -1,13 +1,20 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Book } from "./catalog";
 import { Icon } from "./Icon";
 import { createCollection, NameDialog, setMembership, type Collection } from "./Collections";
 import type { ReadingStatus } from "./libraryState";
 import { bookFile, bookFilesAvailable } from "./android";
+import { bookStats, dayText, duration, finishText, loadSessions, RHYTHM_DAYS, type BookSession } from "./readingStats";
 
 const statuses: { value: ReadingStatus; label: string }[] = [
   { value: "Para ler", label: "Para ler" }, { value: "Em leitura", label: "Lendo" }, { value: "Lidos", label: "Lido" },
 ];
+
+/** Days from the first session to the last, counting both. */
+function spanText(first: number, last: number) {
+  const days = Math.round((new Date(last).setHours(0, 0, 0, 0) - new Date(first).setHours(0, 0, 0, 0)) / 86_400_000) + 1;
+  return days === 1 ? "1 dia" : `${days} dias`;
+}
 
 /** The text of a description that may come as HTML from the EPUB. */
 function plain(text: string) {
@@ -45,6 +52,13 @@ export function BookPage({ book, favorite, status, progress, collections, refres
   const read = status === "Lidos";
   const readLabel = !book.downloaded ? "Baixar do Google Drive" : read ? "Ler de novo" : book.cfi ? "Continuar leitura" : "Começar a ler";
   const fail = (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause));
+  const [sessions, setSessions] = useState<BookSession[]>([]);
+  useEffect(() => {
+    let active = true;
+    loadSessions().then(found => { if (active) setSessions(found); }, () => undefined);
+    return () => { active = false; };
+  }, [book.id]);
+  const stats = useMemo(() => bookStats(sessions, book.id, progress, read), [sessions, book.id, progress, read]);
 
   async function toggle(collection: Collection) {
     setError("");
@@ -91,6 +105,23 @@ export function BookPage({ book, favorite, status, progress, collections, refres
             onClick={() => onStatus(value)}>{label}</button>)}
         </div>
       </section>
+
+      {stats && <section className="book-page-section" aria-labelledby="book-page-stats">
+        <h3 id="book-page-stats">Sua leitura</h3>
+        <div className="book-page-stats">
+          {([
+            ["Tempo lido", duration(stats.seconds)],
+            ["Ritmo", stats.pagesPerHour != null ? `${Math.round(stats.pagesPerHour)} págs/h` : null],
+            read ? ["Do início ao fim", spanText(stats.firstAt, stats.lastAt)] : ["Falta", stats.remainingSeconds != null ? duration(stats.remainingSeconds) : null],
+            read ? ["Sessões", String(stats.sessions)] : ["Termina", stats.finishDays != null ? finishText(stats.finishDays) : null],
+          ] as const).filter(([, value]) => value != null).map(([label, value]) =>
+            <div key={label}><small>{label}</small><strong>{value}</strong></div>)}
+        </div>
+        <p className="book-page-hint">{stats.sessions === 1 ? "1 sessão" : `${stats.sessions} sessões`}, a última {dayText(stats.lastAt)}.
+          {!read && (stats.finishDays != null && stats.dailySeconds != null
+            ? ` A previsão usa o ritmo deste livro e o quanto você leu por dia nos últimos ${RHYTHM_DAYS} dias (${duration(stats.dailySeconds)}).`
+            : stats.pagesPerHour == null ? " O ritmo e a previsão aparecem depois de alguns minutos virando páginas." : "")}</p>
+      </section>}
 
       <section className="book-page-section" aria-labelledby="book-page-collections">
         <h3 id="book-page-collections">Coleções</h3>

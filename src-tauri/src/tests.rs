@@ -448,3 +448,48 @@ fn validates_a_real_epub() {
     let path = std::env::var("CODICE_EPUB").unwrap();
     archive::validate(&std::fs::read(path).unwrap()).unwrap();
 }
+
+#[test]
+fn reading_sessions_grow_and_join_across_devices() {
+    use crate::reading_sessions::*;
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::open(root.path()).unwrap();
+    let id = library.stage(&epub(&[])).unwrap();
+    library.import(id.clone(), metadata("Livro"), None).unwrap();
+    let session = |id: &str, seconds: i64, pages: i64| Session {
+        id: id.into(), started_at: 1_000_000, ended_at: 1_000_000 + seconds * 1000, seconds, pages, fraction: pages as f64 / 500.0,
+    };
+
+    // The session in progress grows; an older copy of it does not shrink it.
+    library.record_session(&id, &session("a1", 60, 2)).unwrap();
+    library.record_session(&id, &session("a1", 300, 9)).unwrap();
+    library.record_session(&id, &session("a1", 120, 4)).unwrap();
+    let (mine, dirty) = local_sessions(&library, &id).unwrap();
+    assert!(dirty);
+    assert_eq!(mine.sessions, [session("a1", 300, 9)]);
+    // Nonsense is refused: more time than the clock allows, a strange id.
+    assert!(library.record_session(&id, &Session { seconds: 400, ..session("a2", 300, 1) }).is_err());
+    assert!(library.record_session(&id, &session("a/2", 30, 1)).is_err());
+    assert!(library.record_session("nao-existe", &session("a3", 30, 1)).is_ok());
+    assert!(library.sessions(Some("nao-existe")).unwrap().is_empty());
+
+    // From another device: its sessions join these, the longest copy wins.
+    sessions_sent(&library, &mine).unwrap();
+    assert!(!local_sessions(&library, &id).unwrap().1);
+    let theirs = SessionsData { version: 1, id: id.clone(), sessions: vec![session("a1", 200, 5), session("b1", 900, 30), session("b/2", 9, 1)] };
+    assert!(apply_sessions(&library, &theirs).unwrap());
+    let (joined, _) = local_sessions(&library, &id).unwrap();
+    assert_eq!(joined.sessions, [session("a1", 300, 9), session("b1", 900, 30)]);
+    assert!(!apply_sessions(&library, &theirs).unwrap());
+    // They leave the book with it, but stay in the time of all books.
+    library.delete(&id, false).unwrap();
+    assert!(library.sessions(Some(&id)).unwrap().is_empty());
+    let kept: Vec<_> = library.sessions(None).unwrap().into_iter().map(|s| (s.book_id, s.session)).collect();
+    assert_eq!(kept, [(id.clone(), session("a1", 300, 9)), (id.clone(), session("b1", 900, 30))]);
+    // The book back, with its sessions from Drive: they are not counted twice.
+    let again = library.stage(&epub(&[])).unwrap();
+    library.import(again.clone(), metadata("Livro"), None).unwrap();
+    assert_eq!(again, id);
+    assert!(apply_sessions(&library, &theirs).unwrap());
+    assert_eq!(library.sessions(None).unwrap().len(), 2);
+}

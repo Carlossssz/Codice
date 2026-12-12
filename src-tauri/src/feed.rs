@@ -114,7 +114,7 @@ fn weigh(library: &Library, account: &str, folder: Option<&str>, id: &str, chang
             let linked = exists(library, "SELECT EXISTS(SELECT 1 FROM books WHERE id=?1 AND drive_id=?2)", params![sha, id])?;
             return Ok(!linked);
         }
-        ("details" | "state" | "items", Some(sha)) => format!("{sha}.{kind}"),
+        ("details" | "state" | "items" | "sessions", Some(sha)) => format!("{sha}.{kind}"),
         ("colors" | "collections", _) => kind.to_string(),
         _ => return Ok(false),
     };

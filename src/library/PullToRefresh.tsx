@@ -16,7 +16,10 @@ export function PullToRefresh({ onRefresh }: { onRefresh: () => Promise<void> })
     let start: { x: number; y: number } | null = null;
     let distance = 0;
     const blocked = (target: EventTarget | null) =>
-      !!document.querySelector("dialog[open], :popover-open") || !!(target as Element | null)?.closest?.("input, textarea, [contenteditable]");
+      !!document.querySelector("dialog[open], :popover-open") ||
+      // A box or row that scrolls on its own (a shelf ordered by collection)
+      // takes the gesture, even at its top or end.
+      !!(target as Element | null)?.closest?.("input, textarea, [contenteditable], .books-column, .books-row");
     function down(event: TouchEvent) {
       start = null;
       if (event.touches.length !== 1 || window.scrollY > 0 || latest.current.syncing || blocked(event.target)) return;

@@ -31,7 +31,7 @@ internal object CoverWidgets {
     /** The collection a widget in the "collection" look shows. */
     fun collection(context: Context, widget: Int): String? = prefs(context).getString("$widget.collection", null)
     fun bindCollection(context: Context, widget: Int, collection: String) =
-        prefs(context).edit().putString("$widget.collection", collection).apply()
+        prefs(context).edit().putString("$widget.collection", collection).remove("$widget.turn").apply()
     /** The books of the collection chosen to show, in order: the first in
      * front, the second behind to the left, the third behind to the right.
      * Each place may be empty (""). Null when never chosen (widgets from
@@ -39,6 +39,7 @@ internal object CoverWidgets {
     fun collectionBooks(context: Context, widget: Int): List<String>? =
         prefs(context).getString("$widget.collectionBooks", null)?.let { if (it.isEmpty()) emptyList() else it.split(',') }
     fun setCollectionBooks(context: Context, widget: Int, books: List<String>?) = prefs(context).edit().apply {
+        remove("$widget.turn") // the places chosen anew, with the first in front
         if (books == null) remove("$widget.collectionBooks")
         else putString("$widget.collectionBooks", books.take(3).dropLastWhile { it.isEmpty() }.joinToString(","))
     }.apply()
@@ -54,7 +55,7 @@ internal object CoverWidgets {
             ?: collection.books.take(3)
     fun forget(context: Context, widget: Int) = prefs(context).edit()
         .remove(widget.toString()).remove("$widget.rotation").remove("$widget.mirror").remove("$widget.style").remove("$widget.collection")
-        .remove("$widget.collectionBooks").remove("$widget.collectionTap")
+        .remove("$widget.collectionBooks").remove("$widget.collectionTap").remove("$widget.turn").remove("$widget.layers")
         .apply { styles.forEach { remove("$widget.round.$it") } }.apply()
     /** Whether the cover's corners are rounded, per widget and look: "plain"
      * starts rounded (as the launcher rounds widgets), "gold" square. */
@@ -228,6 +229,16 @@ internal object CoverWidgets {
     fun fan(covers: List<Bitmap?>, fullWidth: Int, fullHeight: Int): Bitmap {
         val out = Bitmap.createBitmap(fullWidth, fullHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
+        // Back to front: the third (right), the second (left), the first.
+        for ((index, sideways) in listOf(2 to 1f, 1 to -1f, 0 to 0f)) {
+            if (index >= maxOf(1, covers.size)) continue
+            drawFlat(canvas, covers.getOrNull(index), sideways, fullWidth, fullHeight)
+        }
+        return out
+    }
+    /** One cover of [fan], in its place: -1 behind to the left, 0 in front,
+     * 1 behind to the right. */
+    private fun drawFlat(canvas: Canvas, cover: Bitmap?, sideways: Float, fullWidth: Int, fullHeight: Int) {
         // The fan fills the widget, as the books do. In widths of a cover
         // (2:3), the two behind reach 0.99 to each side of the middle and
         // 0.76 above and below it; below, room for the shadow. A little
@@ -236,49 +247,48 @@ internal object CoverWidgets {
         val h = w * 1.5f
         val side = w / 0.42f // the tile's square, for the shadow's measures
         val radius = w * 0.024f
-        val cx = fullWidth / 2f; val cy = fullHeight / 2f - w * 0.03f
+        val cx = fullWidth / 2f; val cy = fullHeight / 2f - w * FAN_RISE
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        // Back to front: the third (right), the second (left), the first.
-        val placements = listOf(2 to 1f, 1 to -1f, 0 to 0f)
-        for ((index, sideways) in placements) {
-            if (index >= maxOf(1, covers.size)) continue
-            val cover = covers.getOrNull(index)
-            canvas.save()
-            canvas.translate(cx + sideways * w * 0.42f, cy)
-            if (sideways != 0f) { canvas.rotate(10f * sideways); canvas.scale(0.92f, 0.92f) }
-            val rect = RectF(-w / 2, -h / 2, w / 2, h / 2)
-            // The shadow: 0 8px 18px #000b in the tile, measured on its square.
-            paint.color = 0xBB000000.toInt()
-            paint.maskFilter = android.graphics.BlurMaskFilter(side * 0.03f, android.graphics.BlurMaskFilter.Blur.NORMAL)
-            canvas.drawRoundRect(RectF(rect).apply { offset(0f, side * 0.027f) }, radius, radius, paint)
-            paint.maskFilter = null
-            canvas.save()
-            canvas.clipPath(Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) })
-            if (cover != null) {
-                // Like object-fit: cover, from the middle.
-                val ratio = 2f / 3f
-                val source = if (cover.width.toFloat() / cover.height > ratio) {
-                    val cut = ((cover.width - cover.height * ratio) / 2).toInt()
-                    Rect(cut, 0, cover.width - cut, cover.height)
-                } else {
-                    val cut = ((cover.height - cover.width / ratio) / 2).toInt()
-                    Rect(0, cut, cover.width, cover.height - cut)
-                }
-                paint.color = 0xFF000000.toInt()
-                canvas.drawBitmap(cover, source, rect, paint)
+        canvas.save()
+        canvas.translate(cx + sideways * w * FAN_SPREAD, cy)
+        if (sideways != 0f) { canvas.rotate(10f * sideways); canvas.scale(0.92f, 0.92f) }
+        val rect = RectF(-w / 2, -h / 2, w / 2, h / 2)
+        // The shadow: 0 8px 18px #000b in the tile, measured on its square.
+        paint.color = 0xBB000000.toInt()
+        paint.maskFilter = android.graphics.BlurMaskFilter(side * 0.03f, android.graphics.BlurMaskFilter.Blur.NORMAL)
+        canvas.drawRoundRect(RectF(rect).apply { offset(0f, side * 0.027f) }, radius, radius, paint)
+        paint.maskFilter = null
+        canvas.save()
+        canvas.clipPath(Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) })
+        if (cover != null) {
+            // Like object-fit: cover, from the middle.
+            val ratio = 2f / 3f
+            val source = if (cover.width.toFloat() / cover.height > ratio) {
+                val cut = ((cover.width - cover.height * ratio) / 2).toInt()
+                Rect(cut, 0, cover.width - cut, cover.height)
             } else {
-                paint.shader = LinearGradient(rect.left, rect.top, rect.right, rect.top + rect.width() * 0.18f,
-                    intArrayOf(0xFF312921.toInt(), 0xFF695238.toInt(), 0xFF48392C.toInt()), floatArrayOf(0f, 0.1f, 1f), Shader.TileMode.CLAMP)
-                canvas.drawRect(rect, paint)
-                paint.shader = null
+                val cut = ((cover.height - cover.width / ratio) / 2).toInt()
+                Rect(0, cut, cover.width, cover.height - cut)
             }
-            // brightness(.8) for the two behind.
-            if (sideways != 0f) { paint.color = 0x33000000; canvas.drawRect(rect, paint) }
-            canvas.restore()
-            canvas.restore()
+            paint.color = 0xFF000000.toInt()
+            canvas.drawBitmap(cover, source, rect, paint)
+        } else {
+            paint.shader = LinearGradient(rect.left, rect.top, rect.right, rect.top + rect.width() * 0.18f,
+                intArrayOf(0xFF312921.toInt(), 0xFF695238.toInt(), 0xFF48392C.toInt()), floatArrayOf(0f, 0.1f, 1f), Shader.TileMode.CLAMP)
+            canvas.drawRect(rect, paint)
+            paint.shader = null
         }
-        return out
+        // brightness(.8) for the two behind.
+        if (sideways != 0f) { paint.color = 0x33000000; canvas.drawRect(rect, paint) }
+        canvas.restore()
+        canvas.restore()
     }
+    /** How far the fans' places stand apart, in widths of a cover: the flat
+     * covers' ([fan], raised a little) and the books' ([bookFan]). The turning
+     * widget's animations (res/anim/coll_*) are worked out from these. */
+    private const val FAN_SPREAD = 0.42f
+    private const val FAN_RISE = 0.03f
+    private const val BOOK_FAN_SPREAD = 0.46f
     /** A collection's picture in its look: the flat covers' fan or the books'. */
     fun collectionPicture(context: Context, style: String, books: List<String>, width: Int, height: Int): Bitmap =
         if (style == "collection-book") bookFan(context, books, width, height)
@@ -290,27 +300,30 @@ internal object CoverWidgets {
     fun bookFan(context: Context, books: List<String>, fullWidth: Int, fullHeight: Int): Bitmap {
         val out = Bitmap.createBitmap(fullWidth, fullHeight, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
+        val shown = books.take(3).ifEmpty { listOf("") }
+        for ((index, sideways) in listOf(2 to 1f, 1 to -1f, 0 to 0f)) {
+            if (index >= shown.size) continue
+            drawBook(context, canvas, shown[index], sideways, fullWidth, fullHeight)
+        }
+        return out
+    }
+    /** One book of [bookFan] in its place, as [drawFlat] draws a cover. */
+    private fun drawBook(context: Context, canvas: Canvas, id: String, sideways: Float, fullWidth: Int, fullHeight: Int) {
         val w = minOf(fullWidth / 2.0f, fullHeight / 1.64f) * 0.96f
         val boxW = (w * 1.3f).toInt().coerceAtLeast(1); val boxH = (w * 1.75f).toInt().coerceAtLeast(1)
         val cx = fullWidth / 2f; val cy = fullHeight / 2f
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val dim = Paint(paint).apply { colorFilter = android.graphics.LightingColorFilter(0xFFCCCCCC.toInt(), 0) }
-        val shown = books.take(3).ifEmpty { listOf("") }
-        for ((index, sideways) in listOf(2 to 1f, 1 to -1f, 0 to 0f)) {
-            if (index >= shown.size) continue
-            val id = shown[index]
-            val cover = (if (id.isEmpty()) null else cover(context, id)) ?: blankCover()
-            val drawn = book(cover, boxW, boxH, 0f, 0, false, if (id.isEmpty()) "" else title(context, id),
-                if (id.isEmpty()) null else spineColor(context, id), if (id.isEmpty()) null else spineText(context, id))
-            cover.recycle()
-            canvas.save()
-            canvas.translate(cx + sideways * w * 0.46f, cy)
-            if (sideways != 0f) { canvas.rotate(10f * sideways); canvas.scale(0.92f, 0.92f) }
-            canvas.drawBitmap(drawn, -boxW / 2f, -boxH / 2f, if (sideways != 0f) dim else paint)
-            canvas.restore()
-            drawn.recycle()
-        }
-        return out
+        val cover = (if (id.isEmpty()) null else cover(context, id)) ?: blankCover()
+        val drawn = book(cover, boxW, boxH, 0f, 0, false, if (id.isEmpty()) "" else title(context, id),
+            if (id.isEmpty()) null else spineColor(context, id), if (id.isEmpty()) null else spineText(context, id))
+        cover.recycle()
+        canvas.save()
+        canvas.translate(cx + sideways * w * BOOK_FAN_SPREAD, cy)
+        if (sideways != 0f) { canvas.rotate(10f * sideways); canvas.scale(0.92f, 0.92f) }
+        canvas.drawBitmap(drawn, -boxW / 2f, -boxH / 2f, if (sideways != 0f) dim else paint)
+        canvas.restore()
+        drawn.recycle()
     }
     /** A place without a book: a plain dark cover, as [fan] draws it. */
     private fun blankCover(): Bitmap {
@@ -356,26 +369,174 @@ internal object CoverWidgets {
         views.setOnClickPendingIntent(R.id.book_cover, click)
         AppWidgetManager.getInstance(context).updateAppWidget(widget, views)
     }
-    /** A widget showing a collection: its fan of covers; a tap opens the
-     * collection in the app. Without the collection (deleted, or none chosen
-     * yet), the blank picture that opens Editar. */
+    /** A widget showing a collection: its fan of covers, which turns. A tap
+     * on a book behind brings it to the front, turning the three (the one in
+     * front goes back, the third crosses behind it); a tap on the one in front
+     * opens the collection in the app (or the book, if so chosen). Without the
+     * collection (deleted, or none chosen yet), the blank picture that opens
+     * Editar. */
     private fun renderCollection(context: Context, widget: Int) {
-        val views = RemoteViews(context.packageName, R.layout.widget_cover)
         val chosen = collection(context, widget)?.let { id -> collections(context).firstOrNull { it.id == id } }
-        val action = if (chosen != null) {
-            val (width, height, _) = size(context, widget)
-            views.setImageViewBitmap(R.id.book_cover, collectionPicture(context, style(context, widget), shownBooks(context, widget, chosen), width, height))
-            views.setContentDescription(R.id.book_cover, chosen.name)
-            Intent(context, MainActivity::class.java).setAction(OPEN)
-        } else {
+        if (chosen == null) {
+            val views = RemoteViews(context.packageName, R.layout.widget_cover)
             views.setImageViewResource(R.id.book_cover, R.drawable.widget_blank)
             views.setContentDescription(R.id.book_cover, context.getString(R.string.widget_reassign))
-            Intent(context, WidgetConfiguration::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+            val action = Intent(context, WidgetConfiguration::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget)
+            views.setOnClickPendingIntent(R.id.book_cover,
+                PendingIntent.getActivity(context, widget, action, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+            AppWidgetManager.getInstance(context).updateAppWidget(widget, views)
+            return
         }
-        action.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget)
-        val click = PendingIntent.getActivity(context, widget, action, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        views.setOnClickPendingIntent(R.id.book_cover, click)
+        val style = style(context, widget)
+        val views = RemoteViews(context.packageName, collectionLayout(style))
+        val box = collectionBox(context, widget)
+        views.setViewPadding(R.id.collection_root, box.padX, box.padY, box.padX, box.padY)
+        val places = placedBooks(context, widget, chosen)
+        // The layer that showed each place stays: the home screen may only
+        // reapply these views over those it has, and a layer shown again
+        // would play its animation.
+        val from = layersShown(context, widget, places.size)
+        val shown = places.indices.map { layer(it, from[it]) }
+        for (layer in layers) {
+            val place = shown.indexOf(layer)
+            if (place < 0) hide(views, layer)
+            else showPlaced(context, views, layer, style, places[place], place, box)
+        }
+        setLayersShown(context, widget, from)
+        bindCollectionTaps(context, views, widget, chosen.name, places.size)
         AppWidgetManager.getInstance(context).updateAppWidget(widget, views)
+    }
+    const val TURN_LEFT = "br.com.leitorepub.app.TURN_LEFT"
+    const val TURN_RIGHT = "br.com.leitorepub.app.TURN_RIGHT"
+    /** Turns a collection's widget: [left] brings the book behind to the left
+     * to the front (the one in front goes to the right, the one there crosses
+     * behind to the left); otherwise the other way. With two books, the left
+     * one and the front one trade places. */
+    fun turn(context: Context, widget: Int, left: Boolean) {
+        if (!showsCollection(context, widget)) return
+        val chosen = collection(context, widget)?.let { id -> collections(context).firstOrNull { it.id == id } } ?: return
+        val n = placedBooks(context, widget, chosen).size
+        if (n < 2 || (!left && n < 3)) return
+        val turns = prefs(context).getInt("$widget.turn", 0) + if (left) 1 else -1
+        prefs(context).edit().putInt("$widget.turn", Math.floorMod(turns, 6)).apply()
+        val places = placedBooks(context, widget, chosen)
+        // Where each place's new book stood (front, left, right: 0, 1, 2).
+        val from = IntArray(n) { if (left) (it + 1) % n else (it + n - 1) % n }
+        val shown = places.indices.map { layer(it, from[it]) }
+        val style = style(context, widget)
+        val box = collectionBox(context, widget)
+        val views = RemoteViews(context.packageName, collectionLayout(style))
+        for (layer in layers) {
+            val place = shown.indexOf(layer)
+            if (place < 0) { hide(views, layer); continue }
+            // Shown again (from the empty child), the layer plays its
+            // animation: from where the book stood to its new place.
+            views.setDisplayedChild(layer.flipper, 1)
+            showPlaced(context, views, layer, style, places[place], place, box)
+            views.setDisplayedChild(layer.flipper, 0)
+        }
+        setLayersShown(context, widget, from)
+        AppWidgetManager.getInstance(context).partiallyUpdateAppWidget(widget, views)
+    }
+    fun turnSafely(context: Context, widget: Int, left: Boolean) {
+        try { turn(context, widget, left) }
+        catch (e: Exception) { Log.e("FolioWidget", "Falha ao girar a coleção da instância " + widget, e) }
+    }
+    /** The books of a collection's widget by place (front, left, right),
+     * after its turns. */
+    fun placedBooks(context: Context, widget: Int, collection: Shelf): List<String> {
+        val books = shownBooks(context, widget, collection).ifEmpty { listOf("") }
+        val turns = Math.floorMod(prefs(context).getInt("$widget.turn", 0), books.size)
+        return List(books.size) { books[(it + turns) % books.size] }
+    }
+    /** A layer of the turning collection (res/layout/widget_collection_*):
+     * the book that came to [place] from [from], drawn in its place. */
+    private class Layer(val place: Int, val from: Int, val flipper: Int, val image: Int)
+    private val layers = listOf(
+        Layer(1, 2, R.id.flip_l_r, R.id.img_l_r), Layer(2, 1, R.id.flip_r_l, R.id.img_r_l),
+        Layer(2, 0, R.id.flip_r_f, R.id.img_r_f), Layer(1, 0, R.id.flip_l_f, R.id.img_l_f),
+        Layer(0, 1, R.id.flip_f_l, R.id.img_f_l), Layer(0, 2, R.id.flip_f_r, R.id.img_f_r))
+    private fun layer(place: Int, from: Int) = layers.first { it.place == place && it.from == from }
+    private fun collectionLayout(style: String) =
+        if (style == "collection-book") R.layout.widget_collection_book else R.layout.widget_collection_flat
+    /** Which layer shows each place, by where its book came from. */
+    private fun layersShown(context: Context, widget: Int, n: Int): IntArray {
+        val saved = prefs(context).getString("$widget.layers", null)?.split(',')?.mapNotNull { it.toIntOrNull() }.orEmpty()
+        return IntArray(n) { place -> saved.getOrNull(place)?.takeIf { it in 0..2 && it != place } ?: if (place == 0) 1 else 0 }
+    }
+    private fun setLayersShown(context: Context, widget: Int, from: IntArray) =
+        prefs(context).edit().putString("$widget.layers", from.joinToString(",")).apply()
+    /** A layer without a book: its empty child, and a picture too small to
+     * weigh on the views the home screen keeps. */
+    private fun hide(views: RemoteViews, layer: Layer) {
+        views.setDisplayedChild(layer.flipper, 1)
+        views.setImageViewBitmap(layer.image, nothing)
+    }
+    private val nothing: Bitmap by lazy { Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) }
+    /** The book [id] drawn in [place] on the layer's picture: only the part
+     * where it is, placed over the box by the picture's padding. */
+    private fun showPlaced(context: Context, views: RemoteViews, layer: Layer, style: String, id: String, place: Int, box: Box) {
+        val full = Bitmap.createBitmap(box.width, box.height, Bitmap.Config.ARGB_8888)
+        val sideways = floatArrayOf(0f, -1f, 1f)[place]
+        val canvas = Canvas(full)
+        if (style == "collection-book") drawBook(context, canvas, id, sideways, box.width, box.height)
+        else {
+            val cover = if (id.isEmpty()) null else cover(context, id)
+            drawFlat(canvas, cover, sideways, box.width, box.height)
+            cover?.recycle()
+        }
+        val bounds = opaqueBounds(full)
+        val picture = Bitmap.createBitmap(full, bounds.left, bounds.top, bounds.width(), bounds.height())
+        if (picture !== full) full.recycle()
+        views.setImageViewBitmap(layer.image, picture)
+        views.setViewPadding(layer.image, (bounds.left / box.scale).toInt(), (bounds.top / box.scale).toInt(),
+            ((box.width - bounds.right) / box.scale).toInt(), ((box.height - bounds.bottom) / box.scale).toInt())
+    }
+    /** The smallest rectangle holding every pixel that is not transparent. */
+    private fun opaqueBounds(bitmap: Bitmap): Rect {
+        val w = bitmap.width; val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        var left = w; var top = h; var right = 0; var bottom = 0
+        for (y in 0 until h) for (x in 0 until w) if (pixels[y * w + x] ushr 24 != 0) {
+            if (x < left) left = x; if (x >= right) right = x + 1
+            if (y < top) top = y; if (y >= bottom) bottom = y + 1
+        }
+        return if (right <= left) Rect(0, 0, 1, 1) else Rect(left, top, right, bottom)
+    }
+    /** The box the turning fan is drawn in: as wide as the widget or as its
+     * height allows, in the fan's proportions (2 : 1.64), in the middle. Its
+     * picture's size ([width], [height], at most 640 px) and, in the screen's
+     * pixels, the padding that centers it and the scale from one to the other. */
+    private class Box(val width: Int, val height: Int, val padX: Int, val padY: Int, val scale: Float)
+    private fun collectionBox(context: Context, widget: Int): Box {
+        val options = AppWidgetManager.getInstance(context).getAppWidgetOptions(widget)
+        val portrait = context.resources.configuration.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
+        var width = options.getInt(if (portrait) AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
+        var height = options.getInt(if (portrait) AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        if (width <= 0 || height <= 0) { width = 110; height = 110 }
+        val density = context.resources.displayMetrics.density
+        val w = width * density; val h = height * density
+        val boxW = minOf(w, h * 2 / 1.64f); val boxH = boxW * 0.82f
+        val scale = minOf(1f, 640f / boxW)
+        return Box(maxOf(1, (boxW * scale).toInt()), maxOf(1, (boxH * scale).toInt()),
+            maxOf(0, ((w - boxW) / 2).toInt()), maxOf(0, ((h - boxH) / 2).toInt()), scale)
+    }
+    /** The three places to tap: a book behind turns the fan (when there is
+     * one to turn to), the front opens what Editar chose. */
+    private fun bindCollectionTaps(context: Context, views: RemoteViews, widget: Int, name: String, n: Int) {
+        val open = PendingIntent.getActivity(context, widget,
+            Intent(context, MainActivity::class.java).setAction(OPEN).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val provider = AppWidgetManager.getInstance(context).getAppWidgetInfo(widget)?.provider
+        fun turning(action: String) = if (provider == null) open else PendingIntent.getBroadcast(context, widget,
+            Intent(action).setComponent(provider).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        views.setOnClickPendingIntent(R.id.zone_front, open)
+        views.setOnClickPendingIntent(R.id.zone_left, if (n >= 2) turning(TURN_LEFT) else open)
+        views.setOnClickPendingIntent(R.id.zone_right, if (n >= 3) turning(TURN_RIGHT) else open)
+        views.setContentDescription(R.id.zone_front, name)
     }
     private const val MIUI_RADIUS_DP = 14.5f
     /** The radius with which the home screen rounds a widget's corners. MIUI
@@ -860,6 +1021,7 @@ internal object CoverWidgets {
             }
         }
         QuoteWidgets.refresh(app)
+        ReadingWidgets.refresh(app)
     }
     fun updateSafely(context: Context, widget: Int) {
         try { render(context, widget) }
@@ -868,6 +1030,16 @@ internal object CoverWidgets {
 }
 
 abstract class CoverProvider : AppWidgetProvider() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action
+        if (action != CoverWidgets.TURN_LEFT && action != CoverWidgets.TURN_RIGHT) return super.onReceive(context, intent)
+        val widget = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        val result = goAsync()
+        CoverWidgets.worker.execute {
+            try { CoverWidgets.turnSafely(context, widget, action == CoverWidgets.TURN_LEFT) }
+            finally { result.finish() }
+        }
+    }
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val result = goAsync()
         CoverWidgets.worker.execute {

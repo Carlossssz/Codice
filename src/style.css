@@ -77,7 +77,10 @@ dialog.library-drawer {
   border-radius: 0 12px 12px 0;
   background: #191818;
 }
-.library-drawer nav { display: grid; gap: 4px; }
+.library-drawer nav { display: flex; flex-direction: column; gap: 4px; height: 100%; }
+/* Tempo de leitura and Configurações, apart at the bottom; Configurações last. */
+.library-drawer nav button[data-end] { margin-top: auto; position: relative; }
+.library-drawer nav button[data-end]::before { content: ""; position: absolute; left: 14px; right: 14px; top: -9px; height: 1px; background: #302b25; }
 .library-drawer nav button {
   border: 0;
   background: transparent;
@@ -565,6 +568,50 @@ dialog.book-sheet.reader-colors { width: min(480px, calc(100% - 14px)); }
 .library .books-divider svg { width: 17px; height: 17px; color: #d9b486; }
 .books-divider span { color: #7f776c; font-weight: 400; }
 .books.list + .books-divider { margin-top: 22px; }
+.books-shelf:first-of-type .books-divider { margin-top: 8px; }
+/* Ordered by collection: each collection is a row of covers that scrolls
+   sideways, from edge to edge of the screen, the next cover peeking out. */
+.books.books-row {
+  grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: clamp(150px, 42vw, 200px); gap: 14px;
+  margin-inline: calc(-1 * var(--shelf-gutter)); padding: 0 var(--shelf-gutter) 4px;
+  overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scroll-padding-inline: var(--shelf-gutter);
+  scrollbar-width: none;
+}
+.books-row::-webkit-scrollbar { display: none; }
+/* The collections have the size of Grade de 3; Recentes and Todos os livros
+   are smaller, so the collections stand out. */
+.books.books-three.books-row { grid-template-columns: none; grid-auto-columns: clamp(118px, 30vw, 150px); gap: 12px; }
+.books-shelf[data-small] .books.books-three.books-row { grid-auto-columns: clamp(88px, 22vw, 112px); gap: 10px; }
+.books-shelf[data-small] .books-three .book-info { min-height: 54px; padding: 6px 20px 5px 7px; }
+.books-shelf[data-small] .books-three .book strong { font-size: 13px; }
+.books-shelf[data-small] .books-three .book em { font-size: 11px; line-height: 14px; }
+.books-shelf[data-small] .books-three .edit svg { width: 14px; height: 14px; margin-top: 6px; }
+.books-shelf[data-small] .books-three .book-progress { padding: 0 7px 8px; font-size: 11px; }
+.books-shelf[data-small] .books-three .book-read { width: 48px; height: 48px; }
+.books-shelf[data-small] .books-divider { font-size: .8rem; }
+.books-shelf[data-small] .books.list.books-column { max-height: 300px; }
+.books-highlights { margin: 4px 0 6px; padding: 0 14px; background: #121110; border: 1px solid #262220; border-radius: 16px; }
+.books-highlights[data-open] { padding-bottom: 14px; }
+.library .books-highlights-toggle {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 50px; padding: 0 2px;
+  border: 0; background: none; color: #d9b486; font: 600 .9rem/1 system-ui, sans-serif; text-align: left;
+}
+.books-highlights-toggle span { flex: 1; color: #e6ddd0; }
+.books-highlights-toggle svg { width: 18px; height: 18px; }
+.books-highlights-toggle svg:last-child { color: #958c80; transition: transform .2s; }
+.books-highlights[data-open] .books-highlights-toggle svg:last-child { transform: rotate(90deg); }
+.books-highlights .books-shelf .books-divider { margin-top: 6px; }
+.books-highlights .books.books-row { margin-inline: -14px; padding-inline: 14px; scroll-padding-inline: 14px; }
+.books-highlights + .books-shelf .books-divider { margin-top: 22px; }
+.books-row article { scroll-snap-align: start; }
+.books-shelf .books-divider { margin: 26px 2px 12px; }
+/* In list view, each collection is a box of at most about four books that
+   scrolls up and down on its own. */
+.books.list.books-column {
+  max-height: 430px; overflow-y: auto; overscroll-behavior-y: contain; padding: 0 12px;
+  background: #100f0e; border: 1px solid #262220; border-radius: 16px;
+  scrollbar-width: thin; scrollbar-color: #4a3d2e transparent;
+}
 /* Download of a book from Google Drive: the cloud badge turns into a ring. */
 .library .book-cloud svg circle { fill: none; stroke: #e9b465; stroke-width: 2.6; stroke-linecap: round; transform: rotate(-90deg); transform-origin: 50% 50%; transition: stroke-dasharray .25s; }
 .library .book-cloud[data-loading="waiting"] svg { animation: book-cloud-spin .9s linear infinite; }
@@ -772,6 +819,95 @@ dialog.book-page::backdrop { background: #000; }
 }
 .library .book-page-status button { min-height: 42px; padding: 0 6px; background: transparent; border: 0; border-radius: 10px; color: #cfc6b9; }
 .library .book-page-status [aria-checked="true"] { background: #35291d; color: #f0c47f; box-shadow: inset 0 0 0 1px #5a4328; font-weight: 600; }
+.book-page-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.book-page-stats > div {
+  display: grid; gap: 3px; padding: 12px 14px;
+  background: #151413; border: 1px solid #302b25; border-radius: 14px;
+}
+.book-page-stats small { color: #958c80; font-size: 12px; }
+.book-page-stats strong { color: #f0c47f; font-size: 1.05rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* Tempo de leitura (side menu). */
+.goal-ring { position: relative; display: grid; place-items: center; }
+.goal-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.goal-ring-label { position: relative; display: grid; justify-items: center; line-height: 1.1; }
+.reading-time-today { display: grid; justify-items: center; padding: 8px 0 4px; }
+.reading-time-today .goal-ring-label strong { color: #f0c47f; font-size: 3.2rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.reading-time-today .goal-ring-label span { color: #958c80; font-size: 14px; margin-top: 4px; }
+.reading-time-status { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; color: #dbc4a6; font-size: 14px; }
+.reading-time-status svg { width: 18px; height: 18px; color: #7fcf92; }
+.reading-time-hero { display: grid; justify-items: center; gap: 6px; padding: 34px 0 8px; }
+.reading-time-hero span { color: #958c80; font-size: 14px; }
+.reading-time-hero strong { color: #f0c47f; font: 600 2.6rem/1.1 Georgia, serif; font-variant-numeric: tabular-nums; text-align: center; }
+.reading-total-time { margin: 8px 0 0; color: #f0c47f; font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.goal-ring[data-done] .goal-ring-label strong { color: #9bdcaa; }
+.reading-week ol { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 0; padding: 16px 10px 10px; list-style: none; }
+.reading-week li { display: grid; justify-items: center; gap: 7px; }
+.reading-week-day { color: #958c80; font-size: 12px; font-weight: 600; }
+.reading-week li[data-today] .reading-week-day, .goal-card li[data-today] .reading-week-day { color: #f0c47f; }
+.reading-week-mark {
+  --share: 0; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  background: conic-gradient(#c58c4c calc(var(--share) * 360deg), #352e26 0);
+  -webkit-mask: radial-gradient(circle, transparent 12px, #000 12.5px); mask: radial-gradient(circle, transparent 12px, #000 12.5px);
+}
+.reading-week li[data-met] .reading-week-mark, .goal-card li[data-met] .reading-week-mark { background: linear-gradient(180deg, #9bdcaa, #4fa865); -webkit-mask: none; mask: none; color: #0f2414; }
+.reading-week-mark svg { width: 18px; height: 18px; stroke-width: 2.6; }
+.reading-week li[data-today]:not([data-met]) .reading-week-mark { outline: 1px solid #5a4328; outline-offset: 2px; }
+.reading-week-minutes { color: #cfc6b9; font-size: 12px; font-variant-numeric: tabular-nums; }
+.reading-week-streak { display: grid; gap: 2px; margin: 0; padding: 12px 16px 14px; border-top: 1px solid #302b25; }
+.reading-week-streak strong { color: #f0c47f; font-size: 15px; font-weight: 600; }
+.reading-week-streak span { color: #958c80; font-size: 13px; }
+.goal-card { display: flex; align-items: center; gap: 14px; width: 100%; margin: 0 0 12px; padding: 12px 14px;
+  background: #151413; border: 1px solid #302b25; border-radius: 16px; color: inherit; text-align: left; }
+.goal-card:active { background: #1b1916; }
+.goal-card .goal-ring { flex: none; }
+.goal-card .goal-ring-label strong { color: #f0c47f; font-size: 1.3rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.goal-card .goal-ring-label span { color: #958c80; font-size: 10px; }
+.goal-card-week { display: grid; gap: 8px; flex: 1; min-width: 0; }
+.goal-card-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: #f0c47f; font-size: 14px; font-weight: 600; }
+.goal-card-title small { color: #958c80; font-size: 12px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.goal-card ol { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin: 0; padding: 0; list-style: none; }
+.goal-card li { display: grid; justify-items: center; gap: 4px; }
+.goal-card .reading-week-day { font-size: 10px; }
+.goal-card .reading-week-mark { width: 24px; height: 24px;
+  -webkit-mask: radial-gradient(circle, transparent 8.5px, #000 9px); mask: radial-gradient(circle, transparent 8.5px, #000 9px); }
+.goal-card .reading-week-mark svg { width: 13px; height: 13px; }
+.goal-card li[data-met] .reading-week-mark { -webkit-mask: none; mask: none; }
+.goal-card li[data-today]:not([data-met]) .reading-week-mark { outline-offset: 1px; }
+.reading-week li[data-future] .reading-week-day, .goal-card li[data-future] .reading-week-day { color: #5e564c; }
+.reading-week li[data-future] .reading-week-mark, .goal-card li[data-future] .reading-week-mark { opacity: .45; }
+.reading-goal-time { color: #f0c47f; font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.goal-picker .sheet-header h2 { margin: 0; }
+.goal-picker-current { margin: -6px 0 0; color: #958c80; font-size: 13px; }
+.goal-wheels { position: relative; display: grid; grid-template-columns: 1fr auto 1fr auto; align-items: center; gap: 6px;
+  height: 240px; padding: 0 18px; background: #171513; border: 1px solid #302b25; border-radius: 16px; overflow: hidden; }
+.goal-wheels-band { position: absolute; left: 10px; right: 10px; top: 96px; height: 48px; border-radius: 12px;
+  background: #2a2219; border: 1px solid #5a4328; pointer-events: none; }
+.goal-wheels-unit { position: relative; color: #c58c4c; font-size: 14px; font-weight: 600; }
+.goal-wheel { position: relative; height: 240px;
+  -webkit-mask: linear-gradient(transparent, #000 34%, #000 66%, transparent); mask: linear-gradient(transparent, #000 34%, #000 66%, transparent); }
+.goal-wheel-list { height: 100%; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; padding: 96px 0; box-sizing: border-box; overscroll-behavior: contain; }
+.goal-wheel-list::-webkit-scrollbar { display: none; }
+.goal-wheel-item { height: 48px; display: grid; place-items: center; scroll-snap-align: center; color: #6f665b;
+  font-size: 1.5rem; font-variant-numeric: tabular-nums; transition: color .15s, font-size .15s; }
+.goal-wheel-item[data-selected] { color: #f0c47f; font-size: 2rem; font-weight: 600; }
+.goal-picker-note { margin: 0; height: 2.9em; overflow: hidden; color: #dbc4a6; font-size: 13px; line-height: 1.45; }
+.library .goal-picker .collection-primary:disabled { opacity: .4; }
+.reading-count-group { padding: 14px 16px; }
+.reading-count-group + .reading-count-group { border-top: 1px solid #302b25; }
+.reading-count-title { display: grid; gap: 2px; margin: 0; color: #ead7bc; font-size: 15px; font-weight: 600; }
+.reading-count-title small { color: #958c80; font-size: 12px; font-weight: 400; }
+.reading-count { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+.reading-count > div { display: grid; gap: 1px; padding: 10px 12px; background: #1d1a17; border-radius: 12px; }
+.reading-count strong { color: #f0c47f; font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.reading-count small { color: #958c80; font-size: 12px; }
+.reading-count-old .reading-count-title { color: #cfc6b9; font-size: 14px; }
+.reading-count-line { margin: 6px 0 0; color: #dbc4a6; font-size: 13px; }
+.reading-count-others ul { display: grid; gap: 0; margin: 8px 0 0; padding: 0; list-style: none; }
+.reading-count-others li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 9px 0; }
+.reading-count-others li + li { border-top: 1px solid #2a2621; }
+.reading-count-others li span:first-child { color: #f0c47f; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.reading-count-others li span:last-child { color: #cfc6b9; font-size: 13px; }
+.reading-count-total { background: #1a1714; border-radius: 0 0 16px 16px; }
 .book-page-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .library .book-page-chips button {
   display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 15px;

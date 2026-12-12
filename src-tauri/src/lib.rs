@@ -7,6 +7,7 @@ mod era;
 mod library;
 mod page_maps;
 mod reading_items;
+mod reading_sessions;
 #[cfg(test)]
 mod tests;
 
@@ -125,8 +126,12 @@ fn delete_book(state: State<Library>, id: String) -> Result<()> {
     state.delete(&id, true)
 }
 #[tauri::command]
-fn widget_snapshot(state: State<Library>) -> Result<()> {
-    state.widget_snapshot()
+fn widget_snapshot(state: State<Library>, reading: Option<serde_json::Value>) -> Result<()> {
+    state.widget_snapshot()?;
+    match reading {
+        Some(reading) => state.reading_widget(&reading),
+        None => Ok(()),
+    }
 }
 #[tauri::command]
 fn list_books(state: State<Library>) -> Result<Vec<Book>> {
@@ -245,6 +250,8 @@ pub fn run() {
             reading_items::list_reading_items,
             reading_items::add_reading_item,
             reading_items::remove_reading_item,
+            reading_sessions::record_reading_session,
+            reading_sessions::list_reading_sessions,
             page_maps::get_page_map,
             page_maps::save_page_map,
             era::era_open,

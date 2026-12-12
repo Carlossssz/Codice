@@ -245,6 +245,8 @@ impl Library {
             include_str!("../migrations/018_drive_feed.sql"),
             include_str!("../migrations/019_friend_lost.sql"),
             include_str!("../migrations/020_no_friends.sql"),
+            include_str!("../migrations/021_reading_sessions.sql"),
+            include_str!("../migrations/022_archived_sessions.sql"),
         ];
         if version as usize > migrations.len() {
             return Err("Esta biblioteca requer uma versão mais recente do leitor.".into());
@@ -383,6 +385,25 @@ impl Library {
         };
         write_whole(&self.widgets.join("quotes.json"), serde_json::Value::Array(quotes).to_string().as_bytes())
     }
+    /// The daily goal for the reading widget (ReadingWidgets.kt): the goal
+    /// now and the last days, each with its reading and its goal, as the app
+    /// works them out (readingGoal.ts, widgetData).
+    pub fn reading_widget(&self, reading: &serde_json::Value) -> Result<()> {
+        let goal_ok = |value: &serde_json::Value| value.as_i64().is_some_and(|minutes| (1..=24 * 60).contains(&minutes));
+        let days_ok = reading["days"].as_array().is_some_and(|days| {
+            days.len() <= 400
+                && days.iter().all(|day| {
+                    day["date"].as_str().is_some_and(|date| date.len() == 10 && date.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+                        && day["seconds"].as_i64().is_some_and(|seconds| (0..=24 * 3600 * 2).contains(&seconds))
+                        && goal_ok(&day["goal"])
+                })
+        });
+        if !goal_ok(&reading["goal"]) || !days_ok {
+            return Err("Dados da meta de leitura inválidos.".into());
+        }
+        let data = serde_json::json!({ "goal": reading["goal"], "days": reading["days"] });
+        write_whole(&self.widgets.join("reading.json"), data.to_string().as_bytes())
+    }
     pub(crate) fn db(&self) -> Result<MutexGuard<'_, Connection>> {
         self.db
             .lock()
@@ -507,6 +528,12 @@ impl Library {
             .map_err(err)?;
         }
         tx.execute("DELETE FROM drive_files WHERE substr(name,1,65)=?1||'.'", [id]).map_err(err)?;
+        // The time read stays in the statistics of all books.
+        tx.execute(
+            "INSERT OR REPLACE INTO archived_sessions SELECT id,book_id,started_at,ended_at,seconds,pages,fraction FROM reading_sessions WHERE book_id=?1",
+            [id],
+        )
+        .map_err(err)?;
         if tx
             .execute("DELETE FROM books WHERE id=?1", [id])
             .map_err(err)?
