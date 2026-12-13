@@ -247,6 +247,7 @@ impl Library {
             include_str!("../migrations/020_no_friends.sql"),
             include_str!("../migrations/021_reading_sessions.sql"),
             include_str!("../migrations/022_archived_sessions.sql"),
+            include_str!("../migrations/023_reading_reset.sql"),
         ];
         if version as usize > migrations.len() {
             return Err("Esta biblioteca requer uma versão mais recente do leitor.".into());

@@ -43,6 +43,31 @@
   font-size:11px; font-variant-numeric:tabular-nums; opacity:.73; pointer-events:none;
 }
 .reader-goal-countdown svg { width:11px; height:11px; }
+/* The daily goal met while reading: a small card at the top, in the bars'
+   look, a ring closing in green and a check, gone after a few seconds. */
+.reader-goal-cheer {
+  position:absolute; z-index:3; left:50%; top:calc(18px + env(safe-area-inset-top));
+  display:flex; align-items:center; gap:12px; box-sizing:border-box; width:min(340px, calc(100vw - 32px)); padding:10px 16px 10px 12px;
+  background:#171513f2; border:1px solid #3d5a43; border-radius:18px; color:#f1eee8;
+  box-shadow:0 6px 24px #0006, 0 0 0 0 #9bdcaa00;
+  animation:cheer-in .55s cubic-bezier(.2,.8,.25,1) both, cheer-glow 1.6s ease-out .9s both, cheer-out .45s ease-in 2.95s forwards;
+}
+.reader-goal-cheer svg { flex:none; width:38px; height:38px; overflow:visible; }
+.reader-goal-cheer circle, .reader-goal-cheer path { fill:none; stroke-width:3.2; stroke-linecap:round; stroke-linejoin:round; }
+.cheer-track { stroke:#9bdcaa26; }
+.cheer-ring { stroke:#7fcf92; stroke-dasharray:100; stroke-dashoffset:100; animation:cheer-draw .9s ease-out .25s forwards; }
+.cheer-check { stroke:#9bdcaa; stroke-dasharray:100; stroke-dashoffset:100; animation:cheer-draw .35s ease-out 1s forwards; }
+.reader-goal-cheer span { display:grid; gap:2px; min-width:0; }
+.reader-goal-cheer strong { font:600 15px Georgia,serif; color:#9bdcaa; }
+.reader-goal-cheer small { font-size:12px; color:#cfc7bc; }
+@keyframes cheer-in { from { opacity:0; transform:translate(-50%,-14px) scale(.96); } to { opacity:1; transform:translate(-50%,0); } }
+@keyframes cheer-out { to { opacity:0; transform:translate(-50%,-8px); } }
+@keyframes cheer-draw { to { stroke-dashoffset:0; } }
+@keyframes cheer-glow { 0% { box-shadow:0 6px 24px #0006, 0 0 0 0 #9bdcaa55; } 100% { box-shadow:0 6px 24px #0006, 0 0 0 14px #9bdcaa00; } }
+@media(prefers-reduced-motion:reduce) {
+  .reader-goal-cheer { animation:cheer-out .45s ease-in 2.95s forwards; transform:translateX(-50%); }
+  .cheer-ring, .cheer-check { animation:none; stroke-dashoffset:0; }
+}
 .reader-preview-track { position:absolute; inset:0; will-change:transform; }
 .reader-preview-card {
   position:absolute; inset:0; overflow:hidden; border-radius:17px;
@@ -181,6 +206,20 @@ dialog.book-sheet.reader-appearance {
 }
 .reader-selection-handle-start::before { border-radius:50% 0 50% 50%; }
 .reader-selection p { margin:0; font-size:.8rem; color:#ffd1b8; }
+/* The last position before a jump (search or slider): go back or stay. */
+.reader-return {
+  position:absolute; z-index:3; left:50%; bottom:calc(30px + env(safe-area-inset-bottom)); transform:translateX(-50%);
+  display:flex; align-items:center; gap:2px; padding:4px; max-width:calc(100% - 24px);
+  background:#171513f5; border:1px solid #50402d; border-radius:14px; box-shadow:0 4px 20px #0005;
+}
+.reader-return[data-raised] { bottom:132px; }
+.reader-shell .reader-return button {
+  display:flex; align-items:center; gap:6px; white-space:nowrap; min-height:40px; padding:0 12px;
+  background:transparent; border-color:transparent; color:#e5b66e; border-radius:10px; font-size:.88rem;
+}
+.reader-shell .reader-return button + button { color:#b8a28b; border-left:1px solid #50402d; border-radius:0 10px 10px 0; }
+.reader-shell .reader-return button:active { background:#34291d; }
+.reader-return svg { width:17px; height:17px; }
 .reader-notice { position:absolute; z-index:3; align-self:center; bottom:118px; padding:8px 14px; background:#25221e; border-radius:18px; }
 .reader-error { position:absolute; z-index:4; color:#ffd1b8; background:#26180e; padding:.35rem 1rem; }
 .reader-opening { position:absolute; inset:0; z-index:5; display:grid; place-content:center; justify-items:center; gap:12px; background:#171513; color:#f1eee8; }

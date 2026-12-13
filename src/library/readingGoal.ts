@@ -51,6 +51,12 @@ export function changeGoal(minutes: number, now = Date.now()) {
   window.dispatchEvent(new Event(changed))
 }
 
+/** Back to the default goal, with no history (Zerar tempo de leitura). */
+export function resetGoals() {
+  try { localStorage.removeItem(key) } catch { /* nothing kept */ }
+  window.dispatchEvent(new Event(changed))
+}
+
 /** The goals, following changes made elsewhere. */
 export function useGoalHistory(): GoalPeriod[] {
   const [history, setHistory] = useState(goalHistory)

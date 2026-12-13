@@ -105,6 +105,23 @@ class MainActivity : TauriActivity() {
     super.onSaveInstanceState(state)
   }
 
+  private fun buzzTwice() {
+    val vibrator = if (android.os.Build.VERSION.SDK_INT >= 31)
+      getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+    else @Suppress("DEPRECATION") (getSystemService(VIBRATOR_SERVICE) as? android.os.Vibrator)
+    if (vibrator == null || !vibrator.hasVibrator()) return
+    val pattern = longArrayOf(0, 60, 120, 60)
+    // As an alarm, so the phone on silent does not mute it (a
+    // plain vibration there is played at strength 0).
+    when {
+      android.os.Build.VERSION.SDK_INT >= 33 -> vibrator.vibrate(android.os.VibrationEffect.createWaveform(pattern, -1),
+        android.os.VibrationAttributes.createForUsage(android.os.VibrationAttributes.USAGE_ALARM))
+      android.os.Build.VERSION.SDK_INT >= 26 -> @Suppress("DEPRECATION") vibrator.vibrate(android.os.VibrationEffect.createWaveform(pattern, -1),
+        android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM).build())
+      else -> @Suppress("DEPRECATION") vibrator.vibrate(pattern, -1)
+    }
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     acceptReadIntent(intent)
@@ -166,14 +183,12 @@ class MainActivity : TauriActivity() {
         // sensor finds, and back.
         "orientation-landscape" -> requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         "orientation-portrait" -> requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        // The attention reminder starting: two short buzzes (FocusNudge.tsx).
+        "vibrate-twice" -> buzzTwice()
         // "+10 min de tela": the reader keeps the screen on while a book is
         // open, and lets it go after a while without a touch (keepAwake.ts).
         "screen-awake-on" -> window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         "screen-awake-off" -> window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        "widget-plain", "widget-wood", "widget-gold", "widget-book", "widget-open" -> {
-          CoverWidgets.setStyle(this, message.data!!.removePrefix("widget-"))
-          CoverWidgets.refresh(this)
-        }
         "reader-viewport" -> {
           val content = findViewById<View>(android.R.id.content)
           val cutout = ViewCompat.getRootWindowInsets(content)?.getInsets(WindowInsetsCompat.Type.displayCutout())

@@ -251,6 +251,7 @@ pub fn run() {
             reading_items::add_reading_item,
             reading_items::remove_reading_item,
             reading_sessions::record_reading_session,
+            reading_sessions::reset_reading_sessions,
             reading_sessions::list_reading_sessions,
             page_maps::get_page_map,
             page_maps::save_page_map,

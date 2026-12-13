@@ -9,5 +9,6 @@
     android:widgetCategory="home_screen"
     android:widgetFeatures="reconfigurable"
     android:initialLayout="@layout/widget_cover"
+    android:previewImage="@drawable/widget_preview_compact"
     android:configure="br.com.leitorepub.app.WidgetConfiguration"
     android:updatePeriodMillis="0" />

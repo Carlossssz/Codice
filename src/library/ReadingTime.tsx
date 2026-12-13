@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "./Icon";
-import { duration, loadSessions, type BookSession } from "./readingStats";
+import { duration, loadSessions, resetSessions, SESSIONS_RESET, type BookSession } from "./readingStats";
 import { GoalPicker } from "./GoalPicker";
-import { changeGoal, currentGoal, dayOf, daysText, goalSummary, weeksText, streakText, useGoalHistory, weekday,
+import { changeGoal, resetGoals, currentGoal, dayOf, daysText, goalSummary, weeksText, streakText, useGoalHistory, weekday,
   type GoalCount } from "./readingGoal";
 import { refreshWidgets } from "./android";
 
@@ -48,11 +48,27 @@ export function ReadingTime() {
   const [sessions, setSessions] = useState<BookSession[]>([]);
   const [now, setNow] = useState(Date.now);
   const [picking, setPicking] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
-    loadSessions().then(found => { if (active) { setSessions(found); setNow(Date.now()); } }, () => undefined);
-    return () => { active = false; };
+    const load = () => loadSessions().then(found => { if (active) { setSessions(found); setNow(Date.now()); } }, () => undefined);
+    load();
+    window.addEventListener(SESSIONS_RESET, load);
+    return () => { active = false; window.removeEventListener(SESSIONS_RESET, load); };
   }, []);
+  async function reset() {
+    setBusy(true);
+    setError("");
+    try {
+      await resetSessions();
+      resetGoals();
+      refreshWidgets();
+      setResetting(false);
+    } catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
   const summary = useMemo(() => goalSummary(sessions, history, now), [sessions, history, now]);
   const left = Math.max(0, goal * 60 - summary.today);
   const weekMet = summary.weekDone;
@@ -144,6 +160,29 @@ export function ReadingTime() {
       <p className="settings-notice">Conta o tempo com um livro aberto, virando páginas. Pausas de mais de 10 minutos não contam.</p>
       {picking && <GoalPicker current={goal} note={note} onClose={() => setPicking(false)} onPick={save}/>}
     </section>
+
+    <section aria-label="Zerar tempo de leitura">
+      <div className="settings-card">
+        <button type="button" className="settings-link settings-danger" onClick={() => { setError(""); setResetting(true); }}>
+          <span className="settings-icon"><Icon name="trash"/></span>
+          <span className="settings-label">Zerar tempo de leitura<small>Apaga o tempo lido, as metas e as contagens</small></span>
+        </button>
+      </div>
+    </section>
+    {resetting && <dialog className="book-sheet book-actions" aria-label="Zerar tempo de leitura"
+      ref={el => { if (el && !el.open) el.showModal(); }}
+      onCancel={e => { e.preventDefault(); if (!busy) setResetting(false); }}
+      onClick={e => { if (!busy && e.target === e.currentTarget) setResetting(false); }}>
+      <div className="sheet-content">
+        <header className="sheet-header"><h2>Zerar tempo de leitura?</h2></header>
+        <p className="sheet-text">Todo o tempo de leitura de todos os livros, inclusive os excluídos, será apagado deste aparelho e do Google Drive. A sequência, os dias e as semanas vencidos e o total voltam a zero, e a meta volta para 20 min por dia. Não dá para desfazer.</p>
+        {error && <p role="alert">{error}</p>}
+        <div className="collection-buttons">
+          <button disabled={busy} onClick={() => setResetting(false)}>Cancelar</button>
+          <button className="collection-danger" disabled={busy} onClick={() => void reset()}>Zerar</button>
+        </div>
+      </div>
+    </dialog>}
   </div>;
 }
 
@@ -160,7 +199,8 @@ export function GoalCard({ onOpen }: { onOpen: () => void }) {
     const shown = () => { if (document.visibilityState === "visible") load(); };
     load();
     document.addEventListener("visibilitychange", shown);
-    return () => { active = false; document.removeEventListener("visibilitychange", shown); };
+    window.addEventListener(SESSIONS_RESET, load);
+    return () => { active = false; document.removeEventListener("visibilitychange", shown); window.removeEventListener(SESSIONS_RESET, load); };
   }, []);
   const summary = useMemo(() => goalSummary(sessions ?? [], history, now), [sessions, history, now]);
   if (!sessions) return null;

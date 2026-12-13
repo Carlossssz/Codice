@@ -64,7 +64,9 @@ function App() {
   // The book open; "at", a quote to open at (the quote widget).
   const [opened, setOpened] = useState<{ book: Book; at?: string } | null>(null);
   const [editing, setEditing] = useState<Book | null>(null);
-  const [readerSettings, setReaderSettings] = useState(false);
+  // A page of the library opened from the book: its appearances (Criar, in
+  // Aparência) or Configurações (the toolbar's button); false while reading.
+  const [readerSettings, setReaderSettings] = useState<false | "appearance" | "settings">(false);
   const [libraryVisit, setLibraryVisit] = useState(0);
   const [importBusy, setImportBusy] = useState(false);
   const openIntent = useRef(0);
@@ -403,6 +405,8 @@ function App() {
       const dialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
       const dialog = dialogs.item(dialogs.length - 1);
       if (dialog) dialog.requestClose();
+      // Configurações steps back through its own pages first (Library.tsx).
+      else if (readerSettings === "settings") window.dispatchEvent(new Event("codice-settings-back"));
       else setReaderSettings(false);
     });
     void registration.catch(e => { if (active) setWriteError(String(e)); });
@@ -455,12 +459,13 @@ function App() {
           onConnect={connectAccount}
           onDisconnect={disconnectAccount}
           onReturnToReader={readerSettings ? () => setReaderSettings(false) : undefined}
+          readerPage={readerSettings || undefined}
           handlesBack={!opened && !openingBook}
           onNotice={flash}
         />
       </div>
       {opened && (
-      <div inert={readerSettings}>
+      <div inert={!!readerSettings}>
       <Suspense fallback={<div className="library-opening">
         <BookPortal leaving={false} status="Abrindo o leitor…" error="" intro={false} onBack={() => void close()}/>
       </div>}>
@@ -477,8 +482,9 @@ function App() {
           onPosition={record}
           onProgress={recordProgress}
           onClose={() => void close()}
-          onCreatePreset={() => setReaderSettings(true)}
-          appearanceSettingsOpen={readerSettings}
+          onCreatePreset={() => setReaderSettings("appearance")}
+          onOpenSettings={() => setReaderSettings("settings")}
+          appearanceSettingsOpen={!!readerSettings}
         />
         </ErrorBoundary>
       </Suspense>

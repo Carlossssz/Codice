@@ -4,7 +4,7 @@ import { IDLE_MS } from './readingSession'
 const key = 'codice.keepAwake'
 
 /** Whether the screen stays on while a book is open (on unless turned off in
- * Configurações › Aparência, "+10 min de tela"). Kept on the device. */
+ * Configurações › Leitura, "+10 min de tela"). Kept on the device. */
 export function keepAwake(): boolean {
   try { return localStorage.getItem(key) !== 'off' } catch { return true }
 }
@@ -12,7 +12,7 @@ export function keepAwake(): boolean {
 const changed = 'codice-keep-awake'
 
 /** Kept, and applied at once to the reader if it is open (the choice is in
- * Configurações and in the reader's Aparência). */
+ * Configurações). */
 export function setKeepAwake(on: boolean) {
   try { localStorage.setItem(key, on ? 'on' : 'off') } catch { /* unavailable storage keeps the default */ }
   window.dispatchEvent(new Event(changed))

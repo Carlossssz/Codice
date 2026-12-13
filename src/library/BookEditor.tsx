@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
-import { editBook, type Book } from "./catalog";
-import { thumbnail } from "./metadata";
+import { editBook, readBook, type Book } from "./catalog";
+import { readMetadata, thumbnail } from "./metadata";
 
 export default function BookEditor({
   book,
@@ -16,6 +16,24 @@ export default function BookEditor({
   const [cover, setCover] = useState(book.cover);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [restored, setRestored] = useState(false);
+  // Back to the title, author and cover the EPUB itself gives, read again
+  // from the file; kept only on Salvar.
+  async function restore() {
+    setBusy(true);
+    setError("");
+    try {
+      const original = await readMetadata(await readBook(book.id), book.title + ".epub");
+      setTitle(original.title);
+      setAuthor(original.author);
+      setCover(original.cover);
+      setRestored(true);
+    } catch (e) {
+      setError("Não foi possível ler os dados do arquivo. " + String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
@@ -91,6 +109,10 @@ export default function BookEditor({
             <p>{book.description}</p>
           </details>
         )}
+        {book.downloaded && <button type="button" className="editor-restore" disabled={busy} onClick={() => void restore()}>
+          Restaurar dados originais
+        </button>}
+        {restored && <p className="editor-restored" role="status">Título, autor e capa voltaram aos do arquivo EPUB. Toque em Salvar para manter.</p>}
         {error && <p role="alert">{error}</p>}
         <footer>
           <button autoFocus type="button" disabled={busy} onClick={close}>

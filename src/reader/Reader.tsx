@@ -22,7 +22,8 @@ import { bindPageSelection, boxesOf, locate, type PageSelection } from './select
 import { bindPageZoom } from './pageZoom'
 import { useReadingSession } from './readingSession'
 import { useKeepAwake } from './keepAwake'
-import { GoalCountdown } from './GoalCountdown'
+import { GoalCountdown, useGoalTimerChoice } from './GoalCountdown'
+import { FocusNudgeLayer } from './FocusNudge'
 import './reader.css'
 
 export type ReaderProps = {
@@ -33,6 +34,8 @@ export type ReaderProps = {
   onProgress?: (percent: number) => void
   onClose: () => void
   onCreatePreset?: () => void
+  /** Opens Configurações over the book (the toolbar's button). */
+  onOpenSettings?: () => void
   appearanceSettingsOpen?: boolean
 }
 
@@ -44,7 +47,7 @@ type SeekDraft = { page: number; origin: { page: number; total: number } }
 
 const searchColor = '#70c7f2'
 
-export default function Reader({ bookId, title, initialCfi, onPosition, onProgress, onClose, onCreatePreset, appearanceSettingsOpen = false }: ReaderProps) {
+export default function Reader({ bookId, title, initialCfi, onPosition, onProgress, onClose, onCreatePreset, onOpenSettings, appearanceSettingsOpen = false }: ReaderProps) {
   const host = useRef<HTMLDivElement>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -63,6 +66,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   const [prefs, setPrefs] = useState(defaults)
   const [panel, setPanel] = useState<'appearance' | 'search' | 'index' | null>(null)
   const [controls, showControls] = useState(false)
+  const [goalTimer] = useGoalTimerChoice()
   // The book on its side, by the toolbar's button (Android). The app stays
   // upright otherwise, auto-rotate on or off; leaving the book stands it up.
   const [landscape, setLandscapeState] = useState(false)
@@ -87,6 +91,12 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   const [itemPages, setItemPages] = useState<Map<number, number>>(new Map())
   const [rects, setRects] = useState<MarkRect[]>([])
   const [searchRects, setSearchRects] = useState<MarkRect[]>([])
+  // Where the reader was before a jump by the search or the slider (a page
+  // of the engine), offered at the bottom to go back to or to stay.
+  const [returnTo, setReturnTo] = useState<number | null>(null)
+  const leftFrom = (from: number, to: number) => { if (to !== from) setReturnTo(kept => kept ?? from) }
+  // Back there by other means: nothing left to offer.
+  useEffect(() => { if (page === returnTo) setReturnTo(null) }, [page, returnTo])
   const [links, setLinks] = useState<Link[]>([])
   const selector = useRef<ReturnType<typeof bindPageSelection> | null>(null)
   const zoomer = useRef<ReturnType<typeof bindPageZoom> | null>(null)
@@ -245,6 +255,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
         setSearchRects([])
         landing.current = kept ? { epoch: request, page: shown, xPath: kept } : null
         setSession({ layout, hash, pages, cache, outline, epoch: request })
+        setReturnTo(null)
         setPage(shown)
       } catch (cause) {
         if (isCurrent()) setError('Falha ao abrir o livro. ' + String(cause))
@@ -495,7 +506,9 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   }
   async function showSearchHit(hit: SearchHit | null) {
     if (!hit) { setSearchRects([]); return }
+    const from = latest.current.page
     await show(hit.page)
+    leftFrom(from, hit.page)
     const raw = await era.searchBoxes(bookId, hit.page, searchQuery.current).catch(() => [])
     const boxes: MarkRect[] = []
     for (let i = 0; i + 3 < raw.length; i += 4) boxes.push({ left: raw[i], top: raw[i + 1], right: raw[i + 2], bottom: raw[i + 3], color: searchColor })
@@ -517,7 +530,9 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
     setJumping(true)
     setSeekDraft({ ...draft, page: pageNumber })
     try {
-      await show(Math.floor((pageNumber - 1) / columns))
+      const from = page, to = Math.floor((pageNumber - 1) / columns)
+      await show(to)
+      leftFrom(from, to)
       // Let the strip finish scrolling to the page, then keep the menu
       // painted while the destination's preview gets ready.
       const scrolled = performance.now() + 3000
@@ -632,6 +647,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
     <header className="reader-toolbar" hidden={!controls || panel === 'appearance'}>
       <button aria-label="Biblioteca" disabled={seekPreview !== null} onClick={onClose}><ReaderIcon name="back"/></button><strong>{title || 'Leitor'}</strong>
       <button aria-label="Pesquisar" aria-expanded={panel === 'search'} disabled={!session || seekPreview !== null} onClick={() => setPanel(panel === 'search' ? null : 'search')}><ReaderIcon name="search"/></button>
+      {onOpenSettings && <button aria-label="Configurações" disabled={seekPreview !== null} onClick={() => { setPanel(null); onOpenSettings() }}><ReaderIcon name="settings"/></button>}
       <button aria-label="Aparência" aria-expanded={panel === 'appearance'} disabled={!prefsReady || seekPreview !== null} onClick={() => setPanel('appearance')}><b aria-hidden="true">Aa</b></button>
     </header>
     {/* Floating just below Aa, with the bars (Android). */}
@@ -688,8 +704,17 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       {(!controls || panel === 'appearance') && seekPosition && <span className="reader-fullscreen-count" style={{ color: prefs.ink, backgroundColor: prefs.paper }}>
         {seekPosition.page} / {seekPosition.total}
       </span>}
-      {(!controls || panel === 'appearance') && seekPosition && <GoalCountdown tracker={sessionTracker} ink={prefs.ink} paper={prefs.paper}/>}
+      <FocusNudgeLayer page={page} paper={prefs.paper} reading={ready && !layoutPending && !!session && !controls && !panel && !selection && !scrubbing && !jumping && !error}/>
+      {seekPosition && <GoalCountdown tracker={sessionTracker} ink={prefs.ink} paper={prefs.paper} timer={(!controls || panel === 'appearance') && goalTimer}/>}
     </div>
+    {returnTo !== null && session && returnTo < total && !scrubbing && panel === null && !selection &&
+      <div className="reader-return" data-raised={controls || undefined} role="group" aria-label="Última posição">
+        <button disabled={busy} onClick={() => { const target = returnTo; setReturnTo(null); void goTo(target) }}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+          Voltar à página {returnTo * columns + 1}
+        </button>
+        <button onClick={() => setReturnTo(null)}>Ficar aqui</button>
+      </div>}
     {notice && <p className="reader-notice" role="status">{notice}</p>}
     {selection && <SelectionMenu text={selection.text} disabled={!itemsReady || savingItem} error={itemsError}
       copy={() => { void navigator.clipboard.writeText(selection.text).then(() => setNotice('Texto copiado')).catch(cause => setError(String(cause))) }}
@@ -720,8 +745,9 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   </main>
 }
 
-function ReaderIcon({ name }: { name: 'back' | 'search' | 'left' | 'right' | 'index' | 'rotate' }) {
+function ReaderIcon({ name }: { name: 'back' | 'search' | 'left' | 'right' | 'index' | 'rotate' | 'settings' }) {
   const paths = { back: 'M20 12H4m6-6-6 6 6 6', search: 'M21 21l-5-5m2-6a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z', left: 'm15 5-7 7 7 7', right: 'm9 5 7 7-7 7', index: 'M4 6h11M4 12h11M4 18h11',
+    settings: 'M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4',
     // a phone, upright, and the arrow turning it on its side
     rotate: 'M6.5 3h5A1.5 1.5 0 0 1 13 4.5v11a1.5 1.5 0 0 1-1.5 1.5h-5A1.5 1.5 0 0 1 5 15.5v-11A1.5 1.5 0 0 1 6.5 3ZM16 6.5a6 6 0 0 1 3.5 9M17.5 13.6l2 1.9 2-2.4M9 21h1' }
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">

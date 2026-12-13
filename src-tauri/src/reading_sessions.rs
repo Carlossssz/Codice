@@ -2,7 +2,9 @@
 //! it was read and how many pages were turned. The reader records the one in
 //! progress as it goes (same id, longer each time); Drive joins the copies of
 //! each device session by session (`<sha>.sessions`), keeping the longest
-//! version of each. A session is never deleted alone: it goes with its book.
+//! version of each. A session is never deleted alone: it goes with its book,
+//! or all of them with "Zerar tempo de leitura" (reading_reset), after which
+//! older ones coming back from Drive are left out.
 
 use crate::library::{Library, Result};
 use rusqlite::{params, OptionalExtension};
@@ -52,6 +54,7 @@ fn upsert(tx: &rusqlite::Transaction, book_id: &str, session: &Session) -> Resul
     tx.execute(
         "INSERT INTO reading_sessions(id,book_id,started_at,ended_at,seconds,pages,fraction)
          SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE EXISTS(SELECT 1 FROM books WHERE id=?2)
+           AND ?3 >= COALESCE((SELECT at FROM reading_reset WHERE id=1), 0)
          ON CONFLICT(id) DO UPDATE SET ended_at=excluded.ended_at, seconds=excluded.seconds, pages=excluded.pages, fraction=excluded.fraction
          WHERE reading_sessions.book_id=excluded.book_id AND (excluded.seconds, excluded.ended_at, excluded.pages) > (reading_sessions.seconds, reading_sessions.ended_at, reading_sessions.pages)",
         params![session.id, book_id, session.started_at, session.ended_at, session.seconds, session.pages, session.fraction],
@@ -69,6 +72,19 @@ impl Library {
         if upsert(&tx, book_id, session)? > 0 {
             tx.execute("UPDATE books SET sessions_dirty=1 WHERE id=?1", [book_id]).map_err(err)?;
         }
+        tx.commit().map_err(err)
+    }
+
+    /// Every reading session deleted, of the books here and of those deleted
+    /// before; from [at] on, older ones are no longer taken from Drive. Each
+    /// book's list goes to Drive again, empty.
+    pub fn reset_sessions(&self, at: i64) -> Result<()> {
+        let mut db = self.db()?;
+        let tx = db.transaction().map_err(err)?;
+        tx.execute("DELETE FROM reading_sessions", []).map_err(err)?;
+        tx.execute("DELETE FROM archived_sessions", []).map_err(err)?;
+        tx.execute("INSERT INTO reading_reset(id,at) VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET at=excluded.at", [at]).map_err(err)?;
+        tx.execute("UPDATE books SET sessions_dirty=1", []).map_err(err)?;
         tx.commit().map_err(err)
     }
 
@@ -100,6 +116,12 @@ impl Library {
 #[tauri::command]
 pub fn record_reading_session(state: State<Library>, book_id: String, session: Session) -> Result<()> {
     state.record_session(&book_id, &session)
+}
+
+#[tauri::command]
+pub fn reset_reading_sessions(state: State<Library>) -> Result<()> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(err)?.as_millis() as i64;
+    state.reset_sessions(now)
 }
 
 #[tauri::command]

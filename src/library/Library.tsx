@@ -7,12 +7,16 @@ import { CollectionBar, CollectionTiles, listCollections, type Collection } from
 import { BookPage } from "./BookPage";
 import { openingAnimation, setOpeningAnimation } from "../reader/portalSetting";
 import { useKeepAwakeChoice } from "../reader/keepAwake";
+import { useGoalTimerChoice } from "../reader/GoalCountdown";
+import { Sparkle } from "../reader/FocusNudge";
+import { nudgeTime, useFocusNudge } from "../reader/nudgePrefs";
+import { FocusNudgeSettings } from "./FocusNudgeSettings";
 import { GoalCard, ReadingTime } from "./ReadingTime";
 import { builtinFonts, deleteFont, importFont, pickFontFile, useUserFonts } from "../reader/fonts";
 import { loadLibrary, updateBookDetails, updateLibrary, type BookDetails, type ReadingStatus, type ViewOptions } from "./libraryState";
 import { Icon } from "./Icon";
 import { PullToRefresh } from "./PullToRefresh";
-import { bookFilesAvailable, collectionRequests, refreshWidgets, shareBooks, sendAppToBackground, setWidgetStyle, widgetsAvailable, widgetStyle, type WidgetStyle } from "./android";
+import { bookFilesAvailable, collectionRequests, refreshWidgets, shareBooks, sendAppToBackground, widgetsAvailable } from "./android";
 import { checkForUpdate, installUpdate, UpdateDialog, updatesAvailable, updateSummary, useAppUpdate, useInstalledVersion } from "./UpdateDialog";
 import { watchForUpdates } from "./updates";
 
@@ -31,14 +35,6 @@ function separateRemote() {
 function setSeparateRemote(on: boolean) {
   try { localStorage.setItem(separateKey, on ? "on" : "off"); } catch { /* the default stays */ }
 }
-
-const widgetStyles: { style: WidgetStyle; label: string; detail: string }[] = [
-  { style: "plain", label: "Sem moldura", detail: "A capa inteira, de cantos arredondados ou retos" },
-  { style: "wood", label: "Moldura de quadro", detail: "Madeira escura e filete dourado" },
-  { style: "gold", label: "Fitilho", detail: "Um fitilho em volta da capa, dourado ou na cor escolhida em Editar" },
-  { style: "book", label: "Livro", detail: "O livro em pé, com a lombada e o título" },
-  { style: "open", label: "Livro aberto", detail: "O livro em pé com a capa de trás entreaberta e as folhas em leque" },
-];
 
 const AppearancePresets = lazy(() => import("../reader/AppearancePresets").then(module => ({ default: module.AppearancePresets })));
 
@@ -79,6 +75,8 @@ interface Props {
   onDelete: (book: Book) => Promise<void>;
   onRemoveDownload: (book: Book) => Promise<void>;
   onReturnToReader?: () => void;
+  /** The page opened from the book: its appearances or Configurações. */
+  readerPage?: "appearance" | "settings";
   /** Android's back is the library's: no book is open or opening. */
   handlesBack?: boolean;
   /** A short message at the bottom of the screen. */
@@ -95,20 +93,20 @@ interface Props {
   downloads: Record<string, number>;
 }
 
-export default function Library({ books, importing, opening, status, onImport, onOpen, onEdit, onDelete, onRemoveDownload, onReturnToReader, onNotice, handlesBack,
+export default function Library({ books, importing, opening, status, onImport, onOpen, onEdit, onDelete, onRemoveDownload, onReturnToReader, readerPage, onNotice, handlesBack,
   account, accountAvailable, syncing, onSync, onConnect, onDisconnect, downloads }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const importMenu = useRef<HTMLDivElement>(null);
   const [section, setSection] = useState<Section>("Biblioteca");
   const [appearanceSettings, showAppearanceSettings] = useState(false);
-  const showingAppearance = appearanceSettings || !!onReturnToReader;
+  const showingAppearance = appearanceSettings || readerPage === "appearance";
   const showingSettings = section === "Configurações";
   const [fontSettings, showFontSettings] = useState(false);
   const showingFonts = showingSettings && fontSettings;
-  const [widgetSettings, showWidgetSettings] = useState(false);
-  const showingWidget = showingSettings && widgetSettings;
-  const [chosenWidget, setChosenWidget] = useState<WidgetStyle>(widgetStyle);
+  const [nudgeSettings, showNudgeSettings] = useState(false);
+  const showingNudge = showingSettings && nudgeSettings;
+  const [nudge] = useFocusNudge();
   const [accountSettings, showAccountSettings] = useState(false);
   const showingAccount = showingSettings && accountSettings;
   const [accountBusy, setAccountBusy] = useState(false);
@@ -118,6 +116,7 @@ export default function Library({ books, importing, opening, status, onImport, o
   }
   const [animatedOpening, setAnimatedOpening] = useState(openingAnimation);
   const [screenOn, setScreenOn] = useKeepAwakeChoice();
+  const [goalTimer, setGoalTimer] = useGoalTimerChoice();
   const [separated, setSeparated] = useState(separateRemote);
   const [highlights, setHighlights] = useState(highlightsOpen);
   function toggleHighlights() {
@@ -138,7 +137,6 @@ export default function Library({ books, importing, opening, status, onImport, o
     finally { setFontBusy(false); }
   }
   // A cover from the library for the widget previews.
-  const sampleCover = books.find(book => book.cover && book.downloaded)?.cover ?? books.find(book => book.cover)?.cover;
   const [query, search] = useState("");
   const [filter, setFilter] = useState("Todos");
   const [details, setDetails] = useState(() => loadLibrary().books ?? {});
@@ -325,7 +323,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     } catch (e) { setError(String(e)); return false; }
   }
   function navigate(next: Section) {
-    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showWidgetSettings(false); setFontNotice(""); setSection(next); setGroup(""); setSelected(""); search(""); setFilter("Todos"); setPicked(null); drawer.current?.close();
+    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showNudgeSettings(false); setFontNotice(""); setSection(next); setGroup(""); setSelected(""); search(""); setFilter("Todos"); setPicked(null); drawer.current?.close();
   }
   // Android's back steps back toward the Biblioteca: first an open sheet or
   // menu, then a page inside Configurações, an author or a collection, then
@@ -340,7 +338,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     else if (appearanceSettings) showAppearanceSettings(false);
     else if (showingFonts) { showFontSettings(false); setFontNotice(""); }
     else if (showingAccount) showAccountSettings(false);
-    else if (showingWidget) showWidgetSettings(false);
+    else if (showingNudge) showNudgeSettings(false);
     else if (group) setGroup("");
     else if (openCollection) setSelected("");
     else if (section !== "Biblioteca") navigate("Biblioteca");
@@ -356,6 +354,30 @@ export default function Library({ books, importing, opening, status, onImport, o
     };
     collectionRequests.addEventListener("open", show);
     return () => collectionRequests.removeEventListener("open", show);
+  }, []);
+  // Configurações opened from the book: shown over it, and on the way back
+  // the library is left on the section it was.
+  const before = useRef<Section | null>(null);
+  useEffect(() => {
+    if (readerPage !== "settings") return;
+    before.current = section;
+    setSection("Configurações");
+    return () => {
+      showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showNudgeSettings(false); setFontNotice("");
+      if (before.current) setSection(before.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readerPage]);
+  const subpageOpen = appearanceSettings || showingFonts || showingAccount || showingNudge;
+  function closeSubpage() {
+    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showNudgeSettings(false); setFontNotice("");
+  }
+  const readerBack = useRef(() => {});
+  readerBack.current = () => { if (readerPage === "settings" && subpageOpen) closeSubpage(); else onReturnToReader?.(); };
+  useEffect(() => {
+    const step = () => readerBack.current();
+    window.addEventListener("codice-settings-back", step);
+    return () => window.removeEventListener("codice-settings-back", step);
   }, []);
   useEffect(() => {
     if (!handlesBack || onReturnToReader || !isTauri() || !/Android/i.test(navigator.userAgent)) return;
@@ -375,20 +397,20 @@ export default function Library({ books, importing, opening, status, onImport, o
           onClick={() => setRemoving("ask")}><Icon name="cloudOff"/></button>}
       </header> :
       <header className="topbar">
-        <button className="icon-button" aria-label={onReturnToReader ? "Voltar ao livro" : appearanceSettings || showingFonts || showingAccount || showingWidget ? "Voltar às configurações" :
+        <button className="icon-button" aria-label={onReturnToReader && !(readerPage === "settings" && subpageOpen) ? "Voltar ao livro" : appearanceSettings || showingFonts || showingAccount || showingNudge ? "Voltar às configurações" :
           showingSettings ? "Voltar à biblioteca" : "Abrir menu lateral"}
           onClick={() => {
-            if (onReturnToReader) onReturnToReader();
+            if (onReturnToReader) readerBack.current();
             else if (appearanceSettings) showAppearanceSettings(false);
             else if (showingFonts) { showFontSettings(false); setFontNotice(""); }
             else if (showingAccount) showAccountSettings(false);
-            else if (showingWidget) showWidgetSettings(false);
+            else if (showingNudge) showNudgeSettings(false);
             else if (showingSettings) navigate("Biblioteca");
             else drawer.current?.showModal();
           }}>
           <Icon name={showingAppearance || showingSettings ? "back" : "menu"}/>
         </button>
-        <h1>{showingAppearance ? "Cores" : showingFonts ? "Fontes" : showingAccount ? "Conta" : showingWidget ? "Widget" : section}</h1>
+        <h1>{showingAppearance ? "Cores" : showingFonts ? "Fontes" : showingAccount ? "Conta" : showingNudge ? "Lembrete de atenção" : section}</h1>
         {syncing && !showingAppearance && !showingSettings && <span className="title-sync" role="status" aria-label="Sincronizando com o Google Drive">
           <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" pathLength="100" strokeDasharray="28 100"/></svg>
         </span>}
@@ -454,25 +476,7 @@ export default function Library({ books, importing, opening, status, onImport, o
             </div>
             <p className="settings-notice">Na pasta “Códice” do Drive ficam só os livros. O progresso, as citações, os marcadores e as cores das páginas são guardados numa área oculta do Drive, só do Códice, e acompanham você em outros aparelhos.</p>
           </section>
-        </div> : showingWidget ? <div className="settings">
-          <section aria-label="Aparência do widget">
-            <div className="widget-styles" role="radiogroup" aria-label="Aparência do widget">
-              {widgetStyles.map(({ style, label, detail }) => <button key={style} type="button" role="radio" aria-checked={chosenWidget === style}
-                onClick={() => { setWidgetStyle(style); setChosenWidget(style); }}>
-                <span className="widget-sample" aria-hidden="true">
-                  <span className="widget-face" data-style={style}>
-                    {(style === "book" || style === "open") && <span className="widget-spine">{sampleCover ? <img alt="" src={sampleCover}/> : <span className="widget-blank"/>}</span>}
-                    <span className="widget-liner">
-                      {sampleCover ? <img alt="" src={sampleCover}/> : <span className="widget-blank"/>}
-                    </span>
-                  </span>
-                </span>
-                <span className="settings-label">{label}<small>{detail}</small></span>
-              </button>)}
-            </div>
-            <p className="settings-notice">Vale para todas as capas na tela inicial. Para mudar o modelo, girar ou espelhar só uma delas, segure o widget e toque em Editar.</p>
-          </section>
-        </div> : section === "Tempo de leitura" ? <ReadingTime/> : showingFonts ? <div className="settings">
+        </div> : section === "Tempo de leitura" ? <ReadingTime/> : showingNudge ? <FocusNudgeSettings/> : showingFonts ? <div className="settings">
           <section aria-label="Fontes">
             <div className="settings-card">
               {builtinFonts.map(font => <div key={font.value} className="settings-font">
@@ -536,6 +540,16 @@ export default function Library({ books, importing, opening, status, onImport, o
                 <span className="settings-label">Fontes<small>Importar e excluir fontes</small></span>
                 <Icon name="forward"/>
               </button>
+              <button className="settings-link" role="switch" aria-checked={goalTimer} onClick={() => setGoalTimer(!goalTimer)}>
+                <span className="settings-icon"><Icon name="clock"/></span>
+                <span className="settings-label">Tempo da meta no livro<small>No rodapé da página, quanto falta para a meta de hoje</small></span>
+                <span className="settings-switch" aria-hidden="true"/>
+              </button>
+              <button className="settings-link" onClick={() => showNudgeSettings(true)}>
+                <span className="settings-icon"><Sparkle className="sparkle-icon"/></span>
+                <span className="settings-label">Lembrete de atenção<small>{nudge.on ? "Depois de " + nudgeTime(nudge.seconds) + " na mesma página" : "Desligado"}</small></span>
+                <Icon name="forward"/>
+              </button>
               {widgetsAvailable() && <button className="settings-link" role="switch" aria-checked={screenOn}
                 onClick={() => setScreenOn(!screenOn)}>
                 <span className="settings-icon"><Icon name="screenOn"/></span>
@@ -544,16 +558,6 @@ export default function Library({ books, importing, opening, status, onImport, o
               </button>}
             </div>
           </section>
-          {widgetsAvailable() && <section aria-labelledby="library-settings-look">
-            <h2 id="library-settings-look">Aparência</h2>
-            <div className="settings-card">
-              <button className="settings-link" onClick={() => showWidgetSettings(true)}>
-                <span className="settings-icon"><Icon name="widget"/></span>
-                <span className="settings-label">Widget da tela inicial<small>{widgetStyles.find(item => item.style === chosenWidget)?.label}</small></span>
-                <Icon name="forward"/>
-              </button>
-            </div>
-          </section>}
           <section aria-labelledby="library-settings-about">
             <h2 id="library-settings-about">Sobre</h2>
             <div className="settings-card">

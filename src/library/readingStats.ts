@@ -3,6 +3,16 @@ import type { Session } from '../reader/readingSession'
 
 export type BookSession = Session & { bookId: string }
 
+/** Said when the sessions were all deleted, for the pages showing them. */
+export const SESSIONS_RESET = 'codice-sessions-reset'
+
+/** Zerar tempo de leitura: every session deleted, here and, at the next sync,
+ * in Drive (reading_sessions.rs). */
+export async function resetSessions() {
+  if (isTauri()) await invoke('reset_reading_sessions')
+  window.dispatchEvent(new Event(SESSIONS_RESET))
+}
+
 /** The reading sessions of every book (from all devices, through Drive). */
 export function loadSessions(): Promise<BookSession[]> {
   return isTauri() ? invoke<BookSession[]>('list_reading_sessions', { bookId: null }) : Promise.resolve([])

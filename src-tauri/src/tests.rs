@@ -492,4 +492,16 @@ fn reading_sessions_grow_and_join_across_devices() {
     assert_eq!(again, id);
     assert!(apply_sessions(&library, &theirs).unwrap());
     assert_eq!(library.sessions(None).unwrap().len(), 2);
+
+    // Zerar: every session goes, and older ones from Drive stay out; the
+    // emptied list is to be sent again. A newer session counts as usual.
+    sessions_sent(&library, &local_sessions(&library, &id).unwrap().0).unwrap();
+    library.reset_sessions(2_000_000).unwrap();
+    assert!(library.sessions(None).unwrap().is_empty());
+    let (empty, dirty) = local_sessions(&library, &id).unwrap();
+    assert!(dirty && empty.sessions.is_empty());
+    assert!(!apply_sessions(&library, &theirs).unwrap());
+    let later = Session { started_at: 3_000_000, ended_at: 3_060_000, ..session("c1", 60, 2) };
+    library.record_session(&id, &later).unwrap();
+    assert_eq!(library.sessions(None).unwrap().len(), 1);
 }

@@ -75,23 +75,12 @@ internal object CoverWidgets {
     /** How the cover is turned in the widget: 0, 90, 180 or 270 degrees clockwise. */
     fun rotation(context: Context, widget: Int) = prefs(context).getInt("$widget.rotation", 0)
     fun setRotation(context: Context, widget: Int, degrees: Int) = prefs(context).edit().putInt("$widget.rotation", degrees).apply()
-    /** The look of every cover widget, chosen in the app's Configurações:
-     * "plain" (the whole cover, corners as the launcher rounds them),
-     * "wood" (a wooden picture frame with a gold liner) or "gold" (only the
-     * gold liner, the default). */
+    /** The look of the cover widgets that never got one of their own, from
+     * when the app's Configurações chose it for all ("gold" by default).
+     * New widgets start as "book" (WidgetConfiguration); the look is chosen
+     * per widget in Editar: "plain", "wood", "gold", "book", "open" or a
+     * collection's. */
     fun style(context: Context) = prefs(context).getString("style", "gold") ?: "gold"
-    /** Chosen in Configurações, the look applies to every widget: the ones
-     * given a look of their own in Editar take it too, except those showing a
-     * collection, which is a look only Editar gives. */
-    fun setStyle(context: Context, style: String) {
-        if (style !in styles || style in collectionStyles) return
-        val prefs = prefs(context)
-        prefs.edit().apply {
-            putString("style", style)
-            prefs.all.filter { (key, value) -> key.endsWith(".style") && key.first().isDigit() && value !in collectionStyles }
-                .keys.forEach { remove(it) }
-        }.apply()
-    }
     val styles = listOf("plain", "wood", "gold", "book", "open", "collection", "collection-book")
     /** The looks that show a collection: "collection" (Coleção poster, flat
      * covers) and "collection-book" (Coleção livro, books as the "book" look). */
@@ -398,10 +387,16 @@ internal object CoverWidgets {
         // would play its animation.
         val from = layersShown(context, widget, places.size)
         val shown = places.indices.map { layer(it, from[it]) }
+        // The layers hidden until now (a place that had no book) are shown
+        // again: kept as they were, they would stay on their empty child.
+        val before = shownBefore(context, widget)
         for (layer in layers) {
             val place = shown.indexOf(layer)
             if (place < 0) hide(views, layer)
-            else showPlaced(context, views, layer, style, places[place], place, box)
+            else {
+                showPlaced(context, views, layer, style, places[place], place, box)
+                if (before != null && layer !in before) views.setDisplayedChild(layer.flipper, 0)
+            }
         }
         setLayersShown(context, widget, from)
         bindCollectionTaps(context, views, widget, chosen.name, places.size)
@@ -464,6 +459,12 @@ internal object CoverWidgets {
     private fun layersShown(context: Context, widget: Int, n: Int): IntArray {
         val saved = prefs(context).getString("$widget.layers", null)?.split(',')?.mapNotNull { it.toIntOrNull() }.orEmpty()
         return IntArray(n) { place -> saved.getOrNull(place)?.takeIf { it in 0..2 && it != place } ?: if (place == 0) 1 else 0 }
+    }
+    /** The layers the last drawing showed, or null before the first. */
+    private fun shownBefore(context: Context, widget: Int): List<Layer>? {
+        val count = prefs(context).getString("$widget.layers", null)?.split(',')?.size ?: return null
+        val from = layersShown(context, widget, minOf(3, count))
+        return from.indices.map { layer(it, from[it]) }
     }
     private fun setLayersShown(context: Context, widget: Int, from: IntArray) =
         prefs(context).edit().putString("$widget.layers", from.joinToString(",")).apply()

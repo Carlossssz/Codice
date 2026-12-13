@@ -83,6 +83,8 @@ class WidgetConfiguration : Activity() {
         current = CoverWidgets.book(this, widget)
         // A widget already showing a book or a collection is being edited.
         val shown = current != null || (CoverWidgets.showsCollection(this, widget) && CoverWidgets.collection(this, widget) != null)
+        // A new widget starts as the book ("book"); the looks are still all offered.
+        if (!shown && CoverWidgets.prefsStyle(this, widget) == null) CoverWidgets.setStyle(this, widget, "book")
         contentWidth = resources.displayMetrics.widthPixels - dp(36)
 
         val page = LinearLayout(this).apply {

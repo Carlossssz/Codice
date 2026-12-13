@@ -103,24 +103,8 @@ export function refreshWidgets() {
     .catch(() => undefined).finally(() => port.postMessage('refresh'))
 }
 
-/** The look of the cover widgets on the home screen. */
-/** The looks Configurações offers for every widget; "collection" is chosen
- * per widget in Editar. */
-export type WidgetStyle = 'plain' | 'wood' | 'gold' | 'book' | 'open'
-const widgetStyleKey = 'codice.widgetStyle'
-/** Whether this device has cover widgets (Android). */
+/** Whether this device has the home screen widgets (Android). */
 export const widgetsAvailable = () => !!window.FolioWidget
-export function widgetStyle(): WidgetStyle {
-  try {
-    const saved = localStorage.getItem(widgetStyleKey)
-    return saved === 'plain' || saved === 'wood' || saved === 'book' || saved === 'open' ? saved : 'gold'
-  } catch { return 'gold' }
-}
-/** Android keeps the choice for the widgets and draws them again. */
-export function setWidgetStyle(style: WidgetStyle) {
-  try { localStorage.setItem(widgetStyleKey, style) } catch { /* the widgets still change */ }
-  window.FolioWidget?.postMessage('widget-' + style)
-}
 
 /** Turns the app on its side (the reader's rotation button) or back upright;
  * otherwise it stays upright, whatever auto-rotate says. */

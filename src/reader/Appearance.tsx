@@ -3,8 +3,6 @@ import { useState } from 'react'
 import { Choice, type Option } from '../Choice'
 import { ColorChoice } from './ColorChoice'
 import { builtinFonts, importFont, pickFontFile, userPrefix, useUserFonts } from './fonts'
-import { useKeepAwakeChoice } from './keepAwake'
-import { widgetsAvailable } from '../library/android'
 
 type Props = { value: Preferences; onChange: (prefs: Preferences) => void; onCreatePreset?: () => void }
 
@@ -27,7 +25,6 @@ export function Appearance({ value, onChange, onCreatePreset }: Props) {
     onChange({ ...value, [key]: next })
   }
   const userFonts = useUserFonts()
-  const [screenOn, setScreenOn] = useKeepAwakeChoice()
   const [fontError, setFontError] = useState('')
   const fonts = [...builtinFonts, ...userFonts.map(font => ({ value: userPrefix + font.family, label: font.family }))]
   async function addFont() {
@@ -66,8 +63,6 @@ export function Appearance({ value, onChange, onCreatePreset }: Props) {
     <div className="reader-choice">Layout<Choice label="Layout" value={value.spread} options={layouts} onChange={next => change('spread', next)}/></div>
     <button className="reader-margin-toggle" type="button" role="switch" aria-checked={value.margins}
       onClick={() => change('margins', !value.margins)}>Margens laterais <span aria-hidden="true"/></button>
-    {widgetsAvailable() && <button className="reader-margin-toggle" type="button" role="switch" aria-checked={screenOn}
-      onClick={() => setScreenOn(!screenOn)}>+10 min de tela <span aria-hidden="true"/></button>}
     {adjustments.map(([key, label, min, max, step, unit]) => {
       const current = value[key]
       const disabled = key === 'horizontalMargin' && !value.margins

@@ -8,7 +8,7 @@ const COPIES = 41;
 const MIDDLE = Math.floor(COPIES / 2);
 
 /** A wheel of the numbers 0 to [count] - 1 that turns forever, starting at 0. */
-function Wheel({ count, label, onChange }: { count: number; label: string; onChange: (value: number) => void }) {
+export function Wheel({ count, label, onChange }: { count: number; label: string; onChange: (value: number) => void }) {
   const list = useRef<HTMLDivElement>(null);
   const [index, setIndex] = useState(MIDDLE * count);
   const settle = useRef(0);
