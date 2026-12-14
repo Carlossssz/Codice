@@ -23,6 +23,8 @@ const readerTouches = new EventTarget()
 const readerViewport = new EventTarget()
 /** Replies to Google sign-in requests (google.ts). */
 export const googleReplies = new EventTarget()
+/** Replies of the translator on the phone (translate.ts). */
+export const translateReplies = new EventTarget()
 
 export function fullscreenViewport(): Promise<{ width: number; height: number } | null> {
   if (!window.FolioWidget) return Promise.resolve(/Android/i.test(navigator.userAgent) ? null : { width: innerWidth, height: innerHeight })
@@ -74,6 +76,10 @@ export function listenForAndroidRead(open: (request: ReadRequest) => void) {
     }
     if (request?.kind === 'google' && Number.isSafeInteger(request.request)) {
       googleReplies.dispatchEvent(new CustomEvent('reply', { detail: request }))
+      return
+    }
+    if (request?.kind === 'translate' && Number.isSafeInteger(request.request)) {
+      translateReplies.dispatchEvent(new CustomEvent('reply', { detail: request }))
       return
     }
     if (request?.kind === 'reader-touch') {

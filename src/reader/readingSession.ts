@@ -28,6 +28,8 @@ export class SessionTracker {
   private last = 0
   private saved = 0
   private place: { page: number; total: number } | null = null
+  /** When the attention reminder took the page, while it is showing. */
+  private pausedAt: number | null = null
   /** The sessions saved while this reader was open, by id, as last saved. */
   readonly kept = new Map<string, Session>()
 
@@ -62,11 +64,31 @@ export class SessionTracker {
   sessions(time = this.now()): Session[] {
     const list = [...this.kept.values()].filter(session => session.id !== this.current?.id)
     if (this.current) {
-      const gap = time - this.last
+      const gap = this.pausedAt === null ? time - this.last : 0
       const seconds = this.current.seconds + (gap <= IDLE_MS ? Math.floor(gap / 1000) : 0)
       list.push({ ...this.current, seconds })
     }
     return list
+  }
+
+  /** The attention reminder is on the page: the reader is not reading, and
+   * the time stops (the session and the daily goal) until [resume]. */
+  pause() {
+    if (this.pausedAt !== null) return
+    const time = this.now()
+    if (this.current) this.tick(time)
+    this.pausedAt = time
+  }
+
+  /** The reminder was dismissed: the time runs again from now. A pause
+   * longer than [IDLE_MS] ends the session, as a long pause does. */
+  resume() {
+    if (this.pausedAt === null) return
+    const time = this.now()
+    const long = time - this.pausedAt > IDLE_MS
+    this.pausedAt = null
+    if (this.current && long) { this.flush(true); this.current = null }
+    this.last = time
   }
 
   /** The reader closes or the app leaves the screen. */
@@ -81,6 +103,11 @@ export class SessionTracker {
    * is none. A long pause ends the session before. True when a session
    * started. */
   private tick(time: number, closing = false) {
+    // Paused by the reminder: none of that time counts.
+    if (this.pausedAt !== null && this.current) {
+      if (time - this.pausedAt > IDLE_MS) { this.flush(true); this.current = null }
+      this.last = time
+    }
     const gap = time - this.last
     if (this.current && gap > IDLE_MS) {
       this.flush(true)

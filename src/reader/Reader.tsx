@@ -18,6 +18,8 @@ import { MarkIndex, marksOf, type MarkRect } from './highlights'
 import { MarkLayer } from './MarkLayer'
 import { BookPortal, exitTime } from './BookPortal'
 import { SelectionMenu } from './SelectionMenu'
+import { TranslationCard, type TranslationState } from './TranslationCard'
+import { translate } from './translate'
 import { bindPageSelection, boxesOf, locate, type PageSelection } from './selection'
 import { bindPageZoom } from './pageZoom'
 import { useReadingSession } from './readingSession'
@@ -63,6 +65,19 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   const [session, setSession] = useState<Session | null>(null)
   const [page, setPage] = useState(0)
   const [selection, setSelection] = useState<(PageSelection & { page: number; clear: () => void }) | null>(null)
+  // The finger still on the page, choosing the text: the menu comes after.
+  const [selectionDragging, setSelectionDragging] = useState(false)
+  // The selected passage translated, in a window over the page.
+  const [translation, setTranslation] = useState<TranslationState | null>(null)
+  const translating = useRef(0)
+  function translateSelection(original: string) {
+    const request = ++translating.current
+    setTranslation({ original, state: 'loading' })
+    translate(original).then(
+      result => { if (translating.current === request) setTranslation({ original, state: 'done', result }) },
+      cause => { if (translating.current === request) setTranslation({ original, state: 'error', message: cause instanceof Error ? cause.message : String(cause) }) })
+  }
+  function closeTranslation() { translating.current++; setTranslation(null) }
   const [prefs, setPrefs] = useState(defaults)
   const [panel, setPanel] = useState<'appearance' | 'search' | 'index' | null>(null)
   const [controls, showControls] = useState(false)
@@ -374,7 +389,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       if (choosingColor.current) return
       const shown = latest.current.page
       setSelection(next && { ...next, page: shown, clear: () => controller.clear() })
-    })
+    }, setSelectionDragging)
     selector.current = controller
     const tap = (fraction: number) => interactions.current?.tap(fraction)
     const swipe = (forward: boolean) => interactions.current?.swipe(forward)
@@ -630,6 +645,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
         setPanel('search')
       } else if (event.key === 'Escape') {
         if (zoomer.current?.zoomed()) zoomer.current.reset(true)
+        else if (translation) closeTranslation()
         else if (selection) { selection.clear(); setSelection(null) }
         else if (panel) setPanel(null)
         else showControls(current => !current)
@@ -704,7 +720,9 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       {(!controls || panel === 'appearance') && seekPosition && <span className="reader-fullscreen-count" style={{ color: prefs.ink, backgroundColor: prefs.paper }}>
         {seekPosition.page} / {seekPosition.total}
       </span>}
-      <FocusNudgeLayer page={page} paper={prefs.paper} reading={ready && !layoutPending && !!session && !controls && !panel && !selection && !scrubbing && !jumping && !error}/>
+      <FocusNudgeLayer page={page} paper={prefs.paper}
+        onShowing={showing => { if (showing) sessionTracker.current?.pause(); else sessionTracker.current?.resume() }}
+reading={ready && !layoutPending && !!session && !controls && !panel && !selection && !scrubbing && !jumping && !error}/>
       {seekPosition && <GoalCountdown tracker={sessionTracker} ink={prefs.ink} paper={prefs.paper} timer={(!controls || panel === 'appearance') && goalTimer}/>}
     </div>
     {returnTo !== null && session && returnTo < total && !scrubbing && panel === null && !selection &&
@@ -716,12 +734,15 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
         <button onClick={() => setReturnTo(null)}>Ficar aqui</button>
       </div>}
     {notice && <p className="reader-notice" role="status">{notice}</p>}
-    {selection && <SelectionMenu text={selection.text} disabled={!itemsReady || savingItem} error={itemsError}
+    {selection && !selectionDragging && <SelectionMenu text={selection.text} disabled={!itemsReady || savingItem} error={itemsError}
       copy={() => { void navigator.clipboard.writeText(selection.text).then(() => setNotice('Texto copiado')).catch(cause => setError(String(cause))) }}
       search={() => { void searchWeb(selection.text).catch(cause => setError(String(cause))) }}
+      translate={() => translateSelection(selection.text)}
       mark={color => void saveQuote(color)}
       colorOpen={() => { choosingColor.current = true }}
       colorClose={() => { choosingColor.current = false }}/>}
+    {translation && <TranslationCard value={translation} close={closeTranslation} retry={() => translateSelection(translation.original)}
+      copy={text => { void navigator.clipboard.writeText(text).then(() => setNotice('Tradução copiada')).catch(cause => setError(String(cause))) }}/>}
     <footer className="reader-footer" hidden={!controls || panel === 'appearance'}>
       <button aria-label="Página anterior" disabled={!session || busy || seekPreview !== null || atStart} onClick={() => void turn(false)}><ReaderIcon name={rtl ? 'right' : 'left'}/></button>
       <div className="reader-page-current">

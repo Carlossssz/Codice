@@ -32,6 +32,7 @@ class MainActivity : TauriActivity() {
   private val google = GoogleAccount(this) { message -> runOnUiThread { channel?.postMessage(message) } }
   private val bookFiles by lazy { BookFiles(this) { message -> channel?.postMessage(message) } }
   private val updater by lazy { AppUpdater(this) { message -> channel?.postMessage(message) } }
+  private val translator by lazy { Translator(this) { message -> channel?.postMessage(message) } }
 
   // WebView consumes selection-handle touches before its documents receive pointer events.
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -222,6 +223,7 @@ class MainActivity : TauriActivity() {
           if (request?.optString("kind") == "google") { channel = reply; google.handle(request) }
           if (request?.optString("kind") == "update") { channel = reply; updater.handle(request) }
           if (request?.optString("kind") == "book-file") { channel = reply; bookFiles.handle(request) }
+          if (request?.optString("kind") == "translate") { channel = reply; translator.handle(request) }
         }
       }
     }

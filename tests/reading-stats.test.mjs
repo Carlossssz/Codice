@@ -160,3 +160,30 @@ test('voltar a uma meta já usada continua a contagem dela', async () => {
   assert.deepEqual(summary.periods, [{ minutes: 20, days: 16, weeks: 2 }, { minutes: 30, days: 3, weeks: 0 }])
   assert.deepEqual(summary.total, { days: 19, weeks: 2 })
 })
+
+test('o lembrete de atenção pausa o tempo até o toque', () => {
+  const { t, saved, wait } = tracker()
+  t.show(10, 400, 1)
+  wait(60_000); t.pause()             // o lembrete aparece depois de 1 min
+  wait(5 * 60_000)
+  assert.equal(t.sessions()[0].seconds, 60) // a meta não anda durante a pausa
+  t.resume()                          // um toque encerra o lembrete
+  wait(30_000); t.show(11, 400, 1)
+  t.stop()
+  const [session] = saved.values()
+  assert.equal(session.seconds, 90)
+  assert.equal(session.pages, 1)
+})
+
+test('uma pausa do lembrete mais longa que a ociosidade encerra a sessão', () => {
+  const { t, saved, wait } = tracker()
+  t.show(10, 400, 1)
+  wait(60_000); t.pause()
+  wait(IDLE_MS + 60_000); t.resume()
+  wait(30_000); t.show(11, 400, 1)
+  wait(30_000); t.stop()
+  const sessions = [...saved.values()]
+  assert.equal(sessions[0].seconds, 60)
+  assert.equal(sessions.length, 2)
+  assert.equal(sessions[1].seconds, 30)
+})

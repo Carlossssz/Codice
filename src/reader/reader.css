@@ -188,7 +188,7 @@ dialog.book-sheet.reader-appearance {
   box-shadow:0 8px 32px #0008;
 }
 .reader-selection blockquote { margin:0; max-height:6em; overflow:auto; padding:8px 10px; border-inline-start:2px solid #dfa855; color:#f4ece0; font:16px/1.45 Georgia,serif; }
-.reader-selection-actions { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+.reader-selection-actions { display:grid; grid-template-columns:repeat(3,1fr); gap:7px; }
 .reader-selection-actions button { min-height:44px; font-size:13px; }
 .reader-highlight-colors { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); padding-top:6px; border-top:1px solid #453629; }
 .reader-selection .reader-highlight-colors button { padding:0; min-height:44px; border:0; background:transparent; display:grid; place-items:center; justify-content:center; }
@@ -225,3 +225,32 @@ dialog.book-sheet.reader-appearance {
 .reader-opening { position:absolute; inset:0; z-index:5; display:grid; place-content:center; justify-items:center; gap:12px; background:#171513; color:#f1eee8; }
 @media(max-width:540px) { .reader-toolbar { gap:.15rem; } .reader-shell button { min-height:44px; } }
 .reader-font-error { margin:2px 0 0; font-size:.78rem; color:#ffb4a0; }
+/* The selected passage translated: a small window over the page, in the
+   selection panel's look. */
+.reader-translation-backdrop {
+  position:absolute; inset:0; z-index:5; display:grid; place-items:center; padding:20px;
+  background:#0b0a0966; animation:translation-fade .2s ease-out both;
+}
+.reader-translation {
+  box-sizing:border-box; width:min(440px,100%); max-height:min(78vh,620px); display:grid; grid-template-rows:auto auto minmax(0,1fr) auto; gap:12px;
+  padding:16px 16px 12px; background:#211c17; border:1px solid #53412e; border-radius:18px; color:#f4ece0;
+  box-shadow:0 14px 48px #000a; animation:translation-in .28s cubic-bezier(.2,.8,.25,1) both;
+}
+.reader-translation header { display:flex; align-items:center; gap:8px; color:#e5b66e; font-size:13px; letter-spacing:.02em; }
+.reader-translation header svg { width:18px; height:18px; flex:none; }
+.reader-translation header span::first-letter { text-transform:uppercase; }
+.reader-translation header small { margin-left:auto; padding:2px 8px; border-radius:99px; background:#34291d; color:#cfb48c; font-size:11px; }
+.reader-translation-original { margin:0; max-height:4.5em; overflow:auto; padding-inline-start:10px; border-inline-start:2px solid #53412e; color:#a99a88; font:14px/1.5 Georgia,serif; font-style:italic; }
+.reader-translation-text { margin:0; overflow:auto; padding:10px 12px; border-inline-start:2px solid #dfa855; background:#2a231c; border-radius:0 10px 10px 0; font:17px/1.55 Georgia,serif; white-space:pre-wrap; user-select:text; -webkit-user-select:text; }
+.reader-translation-error { margin:0; color:#ffd1b8; font-size:.9rem; }
+.reader-translation-loading { display:grid; gap:8px; padding:10px 12px; }
+.reader-translation-loading i { display:block; height:12px; border-radius:6px; background:linear-gradient(90deg,#2e261e 0%,#4a3a2a 50%,#2e261e 100%); background-size:200% 100%; animation:translation-shimmer 1.2s linear infinite; }
+.reader-translation-loading i:nth-child(2) { width:88%; animation-delay:.12s; }
+.reader-translation-loading i:nth-child(3) { width:62%; animation-delay:.24s; }
+.reader-translation footer { display:flex; justify-content:flex-end; gap:8px; }
+.reader-shell .reader-translation footer button { min-height:42px; padding:0 14px; border-radius:11px; font-size:13px; }
+.reader-shell .reader-translation footer button:first-child:not(:last-child) { background:#34291d; border-color:#6b5235; color:#f1c783; }
+@keyframes translation-fade { from { opacity:0; } }
+@keyframes translation-in { from { opacity:0; transform:translateY(10px) scale(.97); } }
+@keyframes translation-shimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
+@media(prefers-reduced-motion:reduce) { .reader-translation-backdrop,.reader-translation,.reader-translation-loading i { animation:none; } }

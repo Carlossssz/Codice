@@ -15,8 +15,18 @@ export function PullToRefresh({ onRefresh }: { onRefresh: () => Promise<void> })
   useEffect(() => {
     let start: { x: number; y: number } | null = null;
     let distance = 0;
+    // Something scrolled down inside, between the finger and the page: the
+    // pull goes back up through it first.
+    const scrolledAbove = (target: EventTarget | null) => {
+      for (let el = target as Element | null; el && el !== document.documentElement; el = el.parentElement) {
+        if (el.scrollTop > 0) return true;
+      }
+      return false;
+    };
     const blocked = (target: EventTarget | null) =>
       !!document.querySelector("dialog[open], :popover-open") ||
+      // A book open over the library: its gestures are its own.
+      !!document.querySelector(".reader-shell") || scrolledAbove(target) ||
       // A box or row that scrolls on its own (a shelf ordered by collection)
       // takes the gesture, even at its top or end.
       !!(target as Element | null)?.closest?.("input, textarea, [contenteditable], .books-column, .books-row");

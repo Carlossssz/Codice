@@ -82,7 +82,7 @@ export function lineRects(boxes: Box[], start: number, end: number) {
 }
 
 export function bindPageSelection(surface: HTMLElement, host: HTMLElement, load: () => Promise<PageText | null>,
-  change: (selection: PageSelection | null) => void) {
+  change: (selection: PageSelection | null) => void, dragging: (active: boolean) => void = () => {}) {
   const doc = surface.ownerDocument
   const overlay = surface.appendChild(doc.createElement('div'))
   overlay.className = 'reader-selection-overlay'
@@ -98,6 +98,11 @@ export function bindPageSelection(surface: HTMLElement, host: HTMLElement, load:
   let range: [number, number] | null = null
   let press: { x: number; y: number; id: number; adjusting: boolean; held: boolean; last?: { x: number; y: number } } | null = null
   let hold = 0
+  // A finger still moving an end of the selection: the menu waits for it.
+  let held = false
+  function holding(active: boolean) {
+    if (active !== held) { held = active; dragging(active) }
+  }
 
   function point(clientX: number, clientY: number) {
     const area = host.getBoundingClientRect()
@@ -169,7 +174,9 @@ export function bindPageSelection(surface: HTMLElement, host: HTMLElement, load:
       if (!event.isPrimary) return
       event.stopPropagation()
       handle.setPointerCapture(event.pointerId)
+      holding(true)
     }
+    handle.onlostpointercapture = () => holding(false)
     handle.onpointermove = event => {
       if (handle.hasPointerCapture(event.pointerId)) extend(ends[i], event.clientX, event.clientY - 15)
     }
@@ -183,7 +190,7 @@ export function bindPageSelection(surface: HTMLElement, host: HTMLElement, load:
     hold = window.setTimeout(() => {
       start.held = true
       void selectWord(start.x, start.y).then(found => {
-        if (press === start) start.adjusting = found
+        if (press === start) { start.adjusting = found; if (found) holding(true) }
         if (found && start.last) extend('end', start.last.x, start.last.y)
       })
     }, 450)
@@ -203,6 +210,7 @@ export function bindPageSelection(surface: HTMLElement, host: HTMLElement, load:
     window.clearTimeout(hold)
     const adjusted = press.adjusting
     press = null
+    holding(false)
     // A plain tap elsewhere dismisses the selection.
     if (!adjusted && event.type === 'pointerup' && range) update(null)
   }
@@ -218,6 +226,7 @@ export function bindPageSelection(surface: HTMLElement, host: HTMLElement, load:
     redraw: draw,
     destroy() {
       window.clearTimeout(hold)
+      holding(false)
       overlay.remove()
       handles.forEach(handle => handle.remove())
       surface.removeEventListener('pointerdown', down)

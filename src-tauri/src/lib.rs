@@ -8,6 +8,7 @@ mod library;
 mod page_maps;
 mod reading_items;
 mod reading_sessions;
+mod translate;
 #[cfg(test)]
 mod tests;
 
@@ -226,6 +227,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             preflight_epub,
+            translate::translate_text,
             preflight_chunk,
             receive_external_epub,
             import_book,

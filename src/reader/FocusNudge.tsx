@@ -29,7 +29,9 @@ export function NudgeGlow({ color, sample = false }: { color: string; sample?: b
  * stars until a touch. The touch only ends it: it neither turns the page nor
  * opens the bars. The time starts again from each page, and from the touch.
  */
-export function FocusNudgeLayer({ page, reading, paper }: {
+export function FocusNudgeLayer({ page, reading, paper, onShowing }: {
+  /** The reminder starts (true) and ends (false): the reading time pauses. */
+  onShowing?: (showing: boolean) => void
   /** The page on screen: a new one starts the time again. */
   page: number
   /** Reading: the page on its own, the app in front, nothing over it. */
@@ -57,6 +59,11 @@ export function FocusNudgeLayer({ page, reading, paper }: {
     }, nudge.seconds * 1000)
     return () => window.clearTimeout(timer)
   }, [counting, nudge.seconds, nudge.vibrate, page, restart])
+  useEffect(() => {
+    if (!showing) return
+    onShowing?.(true)
+    return () => onShowing?.(false)
+  }, [showing]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!showing) return null
   // Ended on the click, the last event of the touch: ended sooner, the page
   // below would get the rest of it as a tap.

@@ -5,8 +5,8 @@ const markers = [
   ['Rosa', '#f39abc'], ['Roxo', '#c09bed'],
 ] as const
 
-export function SelectionMenu({ text, copy, search, mark, disabled, colorOpen, colorClose, error }: {
-  text: string; copy: () => void; search: () => void; mark?: (color: string) => void; disabled: boolean
+export function SelectionMenu({ text, copy, search, translate, mark, disabled, colorOpen, colorClose, error }: {
+  text: string; copy: () => void; search: () => void; translate: () => void; mark?: (color: string) => void; disabled: boolean
   colorOpen: () => void; colorClose: () => void; error: string
 }) {
   return <section className="reader-selection" aria-label="Texto selecionado" onMouseDown={event => {
@@ -16,6 +16,7 @@ export function SelectionMenu({ text, copy, search, mark, disabled, colorOpen, c
     <div className="reader-selection-actions">
       <button type="button" onClick={copy}>Copiar</button>
       <button type="button" onClick={search}>Pesquisar na Web</button>
+      <button type="button" onClick={translate}>Traduzir</button>
     </div>
     {mark && <div className="reader-highlight-colors" role="group" aria-label="Salvar citação com marca-texto">
       {markers.map(([name, color]) => <button type="button" key={color} disabled={disabled} aria-label={'Marcar em ' + name.toLocaleLowerCase('pt')}
