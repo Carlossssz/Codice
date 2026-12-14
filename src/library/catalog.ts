@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { readMetadata, type Metadata } from "./metadata";
+import { isPdf, readMetadata, readPdfMetadata, type Metadata } from "./metadata";
 
 export interface Book extends Metadata {
   id: string;
@@ -8,6 +8,8 @@ export interface Book extends Metadata {
   downloaded: boolean;
   /** Saved in the connected Google Drive account. */
   onDrive: boolean;
+  /** The kind of file. */
+  format?: "epub" | "pdf";
 }
 export const deleteBook = (id: string) => invoke<void>("delete_book", { id });
 export const listBooks = () => invoke<Book[]>("list_books");
@@ -32,14 +34,14 @@ function readImportFile(file: File, onProgress: (fraction: number) => void) {
     const reader = new FileReader();
     reader.onprogress = event => { if (event.lengthComputable && event.total) onProgress(event.loaded / event.total); };
     reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = () => reject(reader.error ?? new Error("Não foi possível ler o EPUB."));
-    reader.onabort = () => reject(new Error("A leitura do EPUB foi interrompida."));
+    reader.onerror = () => reject(reader.error ?? new Error("Não foi possível ler o arquivo."));
+    reader.onabort = () => reject(new Error("A leitura do arquivo foi interrompida."));
     reader.readAsArrayBuffer(file);
   });
 }
 
 export async function importBook(file: File, onProgress: (fraction: number) => void, prepare: PreparePages) {
-  if (!/\.epub$/i.test(file.name)) throw new Error("Selecione um arquivo .epub.");
+  if (!/\.(epub|pdf)$/i.test(file.name)) throw new Error("Selecione um arquivo .epub ou .pdf.");
   if (file.size > 64 * 1024 * 1024)
     throw new Error(
       "O limite de importação desta versão é 64 MiB por arquivo.",
@@ -70,7 +72,7 @@ export async function importBook(file: File, onProgress: (fraction: number) => v
 }
 
 async function commitBook(id: string, buffer: ArrayBuffer, filename: string, prepare: PreparePages, onMetadata?: () => void) {
-  const metadata = await readMetadata(buffer, filename);
+  const metadata = isPdf(buffer) ? await readPdfMetadata(id, filename) : await readMetadata(buffer, filename);
   onMetadata?.();
   const pages = await prepare(id, buffer);
   return invoke<string>("import_book", { id, ...metadata, pages });

@@ -10,6 +10,7 @@
 
 mod fonts;
 mod legacy;
+mod pdf;
 mod process;
 mod protocol;
 
@@ -76,6 +77,10 @@ pub struct Layout {
     /// Break words at line ends (hyphenation) when the text is justified.
     #[serde(default = "yes")]
     pub hyphenation: bool,
+    /// Pages one under the other, scrolled. A PDF page then takes the width
+    /// of the screen and its own height (see `pdf::fit`).
+    #[serde(default)]
+    pub scroll: bool,
 }
 
 fn yes() -> bool {
@@ -159,13 +164,17 @@ struct Session {
     process: Process,
     book: String,
     layout: Layout,
+    /// Screens in this layout: EPUB pages, or PDF pages (two per screen in two columns).
     pages: u32,
+    /// Set for a PDF, read by EraPDF.
+    pdf: Option<pdf::Pdf>,
     /// Font epoch the engine was started with; imported fonts need a restart.
     fonts: u32,
 }
 
 pub struct Era {
     program: PathBuf,
+    pdf_program: PathBuf,
     scratch: PathBuf,
     data: PathBuf,
     fonts: Mutex<Option<fonts::FontSet>>,
@@ -190,19 +199,19 @@ fn native_library_dir() -> Option<PathBuf> {
     Path::new(path.to_str().ok()?).parent().map(Path::to_path_buf)
 }
 
-fn locate_program() -> PathBuf {
-    if let Some(path) = std::env::var_os("CODICE_ERAEPUB") {
+fn locate_program(variable: &str, program: &str) -> PathBuf {
+    if let Some(path) = std::env::var_os(variable) {
         return PathBuf::from(path);
     }
     #[cfg(target_os = "android")]
     if let Some(dir) = native_library_dir() {
-        return dir.join("liberaepub.so");
+        return dir.join(format!("lib{program}.so"));
     }
-    let name = if cfg!(windows) { "eraepub.exe" } else { "eraepub" };
+    let name = if cfg!(windows) { format!("{program}.exe") } else { program.to_string() };
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
-        .unwrap_or_else(|| PathBuf::from(name))
+        .and_then(|exe| exe.parent().map(|dir| dir.join(&name)))
+        .unwrap_or_else(|| PathBuf::from(&name))
 }
 
 impl Era {
@@ -212,11 +221,13 @@ impl Era {
         let data = path.app_local_data_dir().map_err(|e| e.to_string())?;
         // Remove FIFOs left by a previous run that was killed.
         let _ = std::fs::remove_dir_all(&scratch);
-        Ok(Era::with_paths(locate_program(), scratch, data))
+        let mut era = Era::with_paths(locate_program("CODICE_ERAEPUB", "eraepub"), scratch, data);
+        era.pdf_program = locate_program("CODICE_ERAPDF", "erapdf");
+        Ok(era)
     }
 
     fn with_paths(program: PathBuf, scratch: PathBuf, data: PathBuf) -> Self {
-        Era { program, scratch, data, fonts: Mutex::new(None), session: Mutex::new(None),
+        Era { program, pdf_program: PathBuf::from("erapdf"), scratch, data, fonts: Mutex::new(None), session: Mutex::new(None),
             font_epoch: AtomicU32::new(0), incoming: Mutex::new(None) }
     }
 
@@ -235,6 +246,14 @@ impl Era {
     }
 
     fn start(&self, book: &str, path: &Path, layout: &Layout) -> Result<Session> {
+        if path.extension().is_some_and(|e| e == "pdf") {
+            let mut process = Process::spawn(&self.pdf_program, &self.scratch)?;
+            let mut pdf = pdf::open(&mut process, path)?;
+            let layout = pdf::fit(&mut process, &mut pdf, layout)?;
+            let pages = pdf::spreads(&pdf, &layout);
+            let fonts = self.font_epoch.load(Ordering::SeqCst);
+            return Ok(Session { process, book: book.to_string(), layout, pages, pdf: Some(pdf), fonts });
+        }
         let (face, fonts) = self.face(&layout.family)?;
         let mut process = Process::spawn(&self.program, &self.scratch)?;
         process.call(protocol::CMD_REQ_SET_FONT_CONFIG, &fonts)?;
@@ -250,39 +269,49 @@ impl Era {
             return Err("O livro não tem páginas para exibir.".into());
         }
         let fonts = self.font_epoch.load(Ordering::SeqCst);
-        Ok(Session { process, book: book.to_string(), layout: layout.clone(), pages, fonts })
+        Ok(Session { process, book: book.to_string(), layout: layout.clone(), pages, pdf: None, fonts })
     }
 
     /// Opens a book, or applies a new layout to the open one. Returns the
-    /// number of pages in that layout.
-    fn open(&self, library: &Library, book: &str, layout: &Layout) -> Result<u32> {
+    /// number of pages in that layout and the height of its pages, which a
+    /// scrolled PDF sets itself.
+    fn open(&self, library: &Library, book: &str, layout: &Layout) -> Result<Opened> {
         layout.check()?;
         let mut guard = self.session.lock().map_err(|_| "Motor indisponível.")?;
         let epoch = self.font_epoch.load(Ordering::SeqCst);
+        // A PDF has no typography: a new layout only places its pages anew.
+        if let Some(session) = guard.as_mut().filter(|s| s.book == book && s.pdf.is_some()) {
+            let pdf = session.pdf.as_mut().unwrap();
+            session.layout = pdf::fit(&mut session.process, pdf, layout)?;
+            session.pages = pdf::spreads(pdf, &session.layout);
+            return Ok(Opened { pages: session.pages, height: session.layout.height });
+        }
         // The engine takes a new main font face only when it loads the book, so
         // a change of family opens the book again instead of reconfiguring it.
         if let Some(session) = guard.as_mut().filter(|s| s.book == book && s.fonts == epoch && s.layout.family == layout.family) {
-            if session.layout == *layout {
-                return Ok(session.pages);
+            // Scrolling or turning, the pages stay the same.
+            if (Layout { scroll: layout.scroll, ..session.layout.clone() }) == *layout {
+                session.layout = layout.clone();
+                return Ok(Opened { pages: session.pages, height: layout.height });
             }
             let (face, _) = self.face(&layout.family)?;
             match session.process.call(protocol::CMD_REQ_SET_CONFIG, &pairs(layout.config(&face))) {
                 Ok(reply) => {
                     session.pages = Fields::new(reply).int()?;
                     session.layout = layout.clone();
-                    return Ok(session.pages);
+                    return Ok(Opened { pages: session.pages, height: layout.height });
                 }
                 Err(_) => *guard = None,
             }
         }
         *guard = None;
         let session = self.start(book, &library.book_file(book)?, layout)?;
-        let pages = session.pages;
+        let opened = Opened { pages: session.pages, height: session.layout.height };
         *guard = Some(session);
         // "Mais recentes" puts the last opened book first; failing to record
         // that must not keep the book from opening.
         let _ = library.record_open(book);
-        Ok(pages)
+        Ok(opened)
     }
 
     /// Runs one request on the open book. If the engine process died, it is
@@ -307,8 +336,12 @@ impl Era {
 }
 
 fn page_arg(session: &Session, page: u32) -> Result<Value> {
-    if page >= session.pages {
-        return Err(format!("Página {} fora do livro ({} páginas).", page + 1, session.pages));
+    page_arg_of(session.pages, page)
+}
+
+fn page_arg_of(pages: u32, page: u32) -> Result<Value> {
+    if page >= pages {
+        return Err(format!("Página {} fora do livro ({} páginas).", page + 1, pages));
     }
     Ok(Value::Int(page))
 }
@@ -324,6 +357,7 @@ pub struct Chapter {
 #[derive(Serialize)]
 pub struct Opened {
     pages: u32,
+    height: u32,
 }
 
 async fn blocking<T: Send + 'static>(app: AppHandle, run: impl FnOnce(&Era, &Library) -> Result<T> + Send + 'static) -> Result<T> {
@@ -334,7 +368,7 @@ async fn blocking<T: Send + 'static>(app: AppHandle, run: impl FnOnce(&Era, &Lib
 
 #[tauri::command]
 pub async fn era_open(app: AppHandle, book_id: String, layout: Layout) -> Result<Opened> {
-    blocking(app, move |era, library| era.open(library, &book_id, &layout).map(|pages| Opened { pages })).await
+    blocking(app, move |era, library| era.open(library, &book_id, &layout)).await
 }
 
 impl Era {
@@ -420,6 +454,10 @@ pub fn era_close(era: State<Era>, book_id: String) -> Result<()> {
 pub async fn era_render(app: AppHandle, book_id: String, page: u32) -> Result<Response> {
     blocking(app, move |era, library| era.call(library, &book_id, |s| {
         let (width, height) = (s.layout.width, s.layout.height);
+        if let Some(doc) = s.pdf.as_mut() {
+            page_arg_of(s.pages, page)?;
+            return Ok(Response::new(pdf::render(&mut s.process, doc, &s.layout, page)?));
+        }
         let page = page_arg(s, page)?;
         let reply = s.process.call(protocol::CMD_REQ_PAGE_RENDER, &[page, Value::Int(width), Value::Int(height)])?;
         let pixels = Fields::new(reply).bytes()?;
@@ -433,6 +471,9 @@ pub async fn era_render(app: AppHandle, book_id: String, page: u32) -> Result<Re
 #[tauri::command]
 pub async fn era_outline(app: AppHandle, book_id: String) -> Result<Vec<Chapter>> {
     blocking(app, move |era, library| era.call(library, &book_id, |s| {
+        if let Some(doc) = s.pdf.as_ref() {
+            return pdf::outline(&mut s.process, doc, &s.layout);
+        }
         let mut fields = Fields::new(s.process.call(protocol::CMD_REQ_OUTLINE, &[])?);
         let _ = fields.int()?;
         let mut chapters = Vec::new();
@@ -460,8 +501,11 @@ pub async fn era_outline(app: AppHandle, book_id: String) -> Result<Vec<Chapter>
 #[tauri::command]
 pub async fn era_page_xpath(app: AppHandle, book_id: String, page: u32) -> Result<String> {
     blocking(app, move |era, library| era.call(library, &book_id, |s| {
-        let page = page_arg(s, page)?;
-        Fields::new(s.process.call(protocol::CMD_REQ_CRE_PAGE_XPATH, &[page])?).text()
+        let page_value = page_arg(s, page)?;
+        if s.pdf.is_some() {
+            return Ok(pdf::page_xpath(&s.layout, page));
+        }
+        Fields::new(s.process.call(protocol::CMD_REQ_CRE_PAGE_XPATH, &[page_value])?).text()
     })).await
 }
 
@@ -470,6 +514,9 @@ pub async fn era_page_xpath(app: AppHandle, book_id: String, page: u32) -> Resul
 #[tauri::command]
 pub async fn era_pages_of(app: AppHandle, book_id: String, xpaths: Vec<String>) -> Result<Vec<i64>> {
     blocking(app, move |era, library| era.call(library, &book_id, |s| {
+        if let Some(doc) = s.pdf.as_ref() {
+            return Ok(pdf::pages_of(doc, &s.layout, &xpaths));
+        }
         xpaths.iter().map(|xpath| {
             if xpath.is_empty() || xpath.len() > 8192 {
                 return Ok(-1);
@@ -493,8 +540,11 @@ pub struct PageText {
 #[tauri::command]
 pub async fn era_page_text(app: AppHandle, book_id: String, page: u32) -> Result<PageText> {
     blocking(app, move |era, library| era.call(library, &book_id, |s| {
-        let page = page_arg(s, page)?;
-        let mut fields = Fields::new(s.process.call(protocol::CMD_REQ_PAGE_TEXT, &[page])?);
+        let page_value = page_arg(s, page)?;
+        if let Some(doc) = s.pdf.as_mut() {
+            return pdf::page_text(&mut s.process, doc, &s.layout, page);
+        }
+        let mut fields = Fields::new(s.process.call(protocol::CMD_REQ_PAGE_TEXT, &[page_value])?);
         let mut out = PageText { boxes: Vec::new(), text: Vec::new() };
         while !fields.is_empty() {
             for _ in 0..4 {
@@ -512,6 +562,9 @@ pub async fn era_page_text(app: AppHandle, book_id: String, page: u32) -> Result
 pub async fn era_xpath_at(app: AppHandle, book_id: String, page: u32, index: u32, end: bool) -> Result<String> {
     blocking(app, move |era, library| era.call(library, &book_id, |s| {
         page_arg(s, page)?;
+        if let Some(doc) = s.pdf.as_mut() {
+            return pdf::xpath_at(&mut s.process, doc, &s.layout, page, index, end);
+        }
         let key = format!("{page}:{index}:{}", end as u8);
         Fields::new(s.process.call(protocol::CMD_REQ_XPATH_BY_RECT_ID, &[Value::text(&key)])?).text()
     })).await
@@ -529,6 +582,9 @@ pub async fn era_range_boxes(app: AppHandle, book_id: String, page: u32, start: 
         }
         if start.contains(';') || end.contains(';') {
             return Err("Trecho inválido.".into());
+        }
+        if let Some(doc) = s.pdf.as_mut() {
+            return pdf::range_boxes(&mut s.process, doc, &s.layout, page, &start, &end);
         }
         let key = format!("{page};{start};{end}");
         let reply = match s.process.call(protocol::CMD_REQ_RANGE_HITBOX, &[Value::text(&key)]) {
@@ -561,8 +617,11 @@ pub struct Link {
 #[tauri::command]
 pub async fn era_links(app: AppHandle, book_id: String, page: u32) -> Result<Vec<Link>> {
     blocking(app, move |era, library| era.call(library, &book_id, |s| {
-        let page = page_arg(s, page)?;
-        let mut fields = Fields::new(s.process.call(protocol::CMD_REQ_LINKS, &[page])?);
+        let page_value = page_arg(s, page)?;
+        if let Some(doc) = s.pdf.as_mut() {
+            return pdf::links(&mut s.process, doc, &s.layout, page);
+        }
+        let mut fields = Fields::new(s.process.call(protocol::CMD_REQ_LINKS, &[page_value])?);
         let mut links = Vec::new();
         while !fields.is_empty() {
             let (kind, target) = fields.words()?;
@@ -602,6 +661,9 @@ pub async fn era_search(app: AppHandle, book_id: String, query: String, from: u3
             return Ok(Vec::new());
         }
         let to = to.min(s.pages - 1);
+        if let Some(doc) = s.pdf.as_ref() {
+            return pdf::search(&mut s.process, doc, &s.layout, query, from, to);
+        }
         let key = format!("{from}-{to}:{query}");
         let mut fields = Fields::new(s.process.call(protocol::CMD_REQ_SEARCH_PREVIEWS, &[Value::text(&key)])?);
         let mut hits = Vec::new();
@@ -627,6 +689,9 @@ pub async fn era_search_boxes(app: AppHandle, book_id: String, page: u32, query:
         if query.is_empty() || query.chars().count() > 300 {
             return Ok(Vec::new());
         }
+        if let Some(doc) = s.pdf.as_mut() {
+            return pdf::search_boxes(&mut s.process, doc, &s.layout, page, query);
+        }
         let key = format!("{page}:{query}");
         let mut fields = Fields::new(s.process.call(protocol::CMD_REQ_SEARCH_HITBOXES, &[Value::text(&key)])?);
         let mut boxes = Vec::new();
@@ -638,6 +703,50 @@ pub async fn era_search_boxes(app: AppHandle, book_id: String, page: u32, query:
         }
         Ok(boxes)
     })).await
+}
+
+/// A PDF being imported (still in the staging folder) or in the library.
+fn pdf_source(library: &Library, id: &str) -> Result<PathBuf> {
+    crate::drive::valid_id(id)?;
+    let staged = library.stage_dir().join(id);
+    if staged.is_file() {
+        return Ok(staged);
+    }
+    library.book_file(id)
+}
+
+#[derive(Serialize)]
+pub struct PdfDetails {
+    title: String,
+    author: String,
+}
+
+/// Title and author written in a PDF.
+#[tauri::command]
+pub async fn pdf_details(app: AppHandle, id: String) -> Result<PdfDetails> {
+    blocking(app, move |_, library| {
+        let bytes = std::fs::read(pdf_source(library, &id)?).map_err(|e| e.to_string())?;
+        let (title, author) = pdf::info(&bytes);
+        Ok(PdfDetails { title, author })
+    }).await
+}
+
+/// The first page of a PDF, for its cover: width and height (32-bit little
+/// endian) followed by RGBA pixels. Runs its own engine process, so it does
+/// not disturb the book open in the reader.
+#[tauri::command]
+pub async fn pdf_cover(app: AppHandle, id: String) -> Result<Response> {
+    blocking(app, move |era, library| {
+        let path = pdf_source(library, &id)?;
+        let mut process = Process::spawn(&era.pdf_program, &era.scratch)?;
+        let mut doc = pdf::open(&mut process, &path)?;
+        let (width, height, pixels) = pdf::cover(&mut process, &mut doc, 480.0, 680.0)?;
+        let mut out = Vec::with_capacity(8 + pixels.len());
+        out.extend_from_slice(&width.to_le_bytes());
+        out.extend_from_slice(&height.to_le_bytes());
+        out.extend_from_slice(&pixels);
+        Ok(Response::new(out))
+    }).await
 }
 
 /// Reading ratio (0 to 1) of a position saved by the previous reader, which
@@ -660,7 +769,7 @@ mod tests {
         let era = Era::with_paths(program.into(), root.path().join("scratch"), root.path().join("data"));
         let mut layout = Layout {
             width: 720, height: 1280, font_size: 38, interline: 130, family: "Georgia, serif".into(),
-            ink: "#342e26".into(), paper: "#f6f0e5".into(), align: "original".into(), columns: 1, margin_x: 0, margin_y: 0, hyphenation: true,
+            ink: "#342e26".into(), paper: "#f6f0e5".into(), align: "original".into(), columns: 1, margin_x: 0, margin_y: 0, hyphenation: true, scroll: false,
         };
         let mut session = era.start("b", Path::new(&book), &layout).unwrap();
         assert!(session.pages > 3);

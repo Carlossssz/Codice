@@ -10,6 +10,9 @@ use std::io::{Read, Write};
 pub const CMD_NOTIF_READY: u8 = 1;
 pub const CMD_REQ_OPEN: u8 = 2;
 pub const CMD_REQ_QUIT: u8 = 4;
+pub const CMD_REQ_PAGE_INFO: u8 = 6;
+pub const CMD_REQ_PAGE_FREE: u8 = 12;
+pub const CMD_REQ_SMART_CROP: u8 = 22;
 pub const CMD_REQ_PAGE_RENDER: u8 = 10;
 pub const CMD_REQ_PAGE_TEXT: u8 = 14;
 pub const CMD_REQ_OUTLINE: u8 = 16;
@@ -169,6 +172,11 @@ impl Fields {
             Some(Value::Bytes(v)) => Ok(v),
             other => Err(format!("Esperava dados do motor, recebeu {other:?}.")),
         }
+    }
+    /// An array of 32-bit floats (EraPDF's page size and crop box).
+    pub fn floats(&mut self) -> Result<Vec<f32>, String> {
+        let bytes = self.bytes()?;
+        Ok(bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
     }
     pub fn text(&mut self) -> Result<String, String> {
         let mut bytes = self.bytes()?;

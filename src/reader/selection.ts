@@ -81,9 +81,12 @@ export function lineRects(boxes: Box[], start: number, end: number) {
   return rects
 }
 
-export function bindPageSelection(surface: HTMLElement, host: HTMLElement, load: () => Promise<PageText | null>,
+/** `host` is the page's box, or a function that finds it: in the scrolled
+ * reader, the page under the finger, which `load` first makes the current one. */
+export function bindPageSelection(surface: HTMLElement, pageBox: HTMLElement | (() => HTMLElement), load: (clientX: number, clientY: number) => Promise<PageText | null>,
   change: (selection: PageSelection | null) => void, dragging: (active: boolean) => void = () => {}) {
   const doc = surface.ownerDocument
+  const host = { getBoundingClientRect: () => (typeof pageBox === 'function' ? pageBox() : pageBox).getBoundingClientRect() }
   const overlay = surface.appendChild(doc.createElement('div'))
   overlay.className = 'reader-selection-overlay'
   const ends = ['start', 'end'] as const
@@ -137,7 +140,7 @@ export function bindPageSelection(surface: HTMLElement, host: HTMLElement, load:
   }
 
   async function selectWord(clientX: number, clientY: number) {
-    const text = await load()
+    const text = await load(clientX, clientY)
     if (!text) return false
     boxes = boxesOf(text)
     const { x, y } = point(clientX, clientY)

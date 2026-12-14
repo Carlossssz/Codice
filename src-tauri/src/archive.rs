@@ -23,6 +23,19 @@ fn xml(archive: &mut Archive<'_>, name: &str) -> Result<String, String> {
     Ok(value)
 }
 
+/// A PDF is read by EraPDF (MuPDF), which repairs damaged files itself, so
+/// only the size and a page tree marker are checked here.
+pub fn validate_pdf(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() > MAX_INPUT {
+        return Err("O limite por PDF é 64 MiB.".into());
+    }
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    if !has(b"/Page") {
+        return Err("O PDF não tem páginas.".into());
+    }
+    Ok(())
+}
+
 pub fn validate(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() > MAX_INPUT {
         return Err("O limite por EPUB é 64 MiB.".into());

@@ -7,9 +7,11 @@ O Códice lê, pagina e desenha os livros com o EraEPUB, o motor de EPUB do Read
 | Item | Função |
 | --- | --- |
 | `openreadera-src.zip` | Fontes do motor e das bibliotecas que ele usa, já com o patch abaixo aplicado. O CMake descompacta o arquivo em `openreadera/` na primeira configuração. |
+| `openreadera-pdf-src.zip` | Fontes do EraPDF, o programa de PDF do ReadEra (MuPDF modificado, FreeType, jbig2dec e OpenJPEG em `erapdf/`, mais `jpeg-turbo/` e `orecrop/`), do mesmo commit do espelho. Usa o `orebridge` do outro arquivo. |
+| `pdf/CMakeLists.txt` | Build do EraPDF como executável (`liberapdf.so` no Android), sem SIMD no libjpeg-turbo e no OpenJPEG. |
 | `patches/` | Alterações feitas nas fontes originais. |
 | `CMakeLists.txt`, `srcs.cmake`, `compat/` | Build do motor como executável, para Android, Linux e macOS. |
-| `android/<abi>/liberaepub.so` | Motor compilado para o APK. É um executável com nome de biblioteca, para que o Android o instale na pasta de bibliotecas nativas, de onde aplicativos podem executar programas. |
+| `android/<abi>/liberaepub.so`, `liberapdf.so` | Motores compilados para o APK. É um executável com nome de biblioteca, para que o Android o instale na pasta de bibliotecas nativas, de onde aplicativos podem executar programas. |
 | `build-android.ps1` | Recompila `android/` com o Android NDK. |
 | `build-musl.sh` | Recompila `android/` em Linux ou macOS com o Zig, gerando executáveis estáticos. |
 
@@ -39,10 +41,14 @@ CODICE_ERAEPUB=$PWD/engine/build-host/eraepub CODICE_TEST_EPUB=livro.epub cargo 
 
 Sem `CODICE_ERAEPUB`, os testes do leitor são ignorados.
 
+## PDF (14/12/2026)
+
+O EraPDF fala o mesmo protocolo do EraEPUB, com os comandos de página fixa (`PAGE_INFO`, `SMART_CROP`, `PAGE_FREE`, a matriz de transformação no `PAGE_RENDER`). `src-tauri/src/era/pdf.rs` corta as margens brancas de cada página, encaixa a página na tela e converte as caixas de texto e de links para frações do bitmap. Os XPointers são `/page[N]/block[b]/line[l]/char[c]`; o EraPDF acrescenta `@x:y` aos que entrega, e o app tira esse sufixo, porque a busca de trechos (`RANGE_HITBOX`) compara sem ele. Os binários de `android/` foram gerados com o NDK (`build-android.ps1` compila os dois motores). O código antigo do MuPDF precisa de `-Wno-error=implicit-function-declaration` e afins nos clangs recentes.
+
 ## Windows
 
 A ponte do OpenReadEra (`orebridge`) usa FIFOs POSIX. A versão Windows do Códice só vai abrir livros depois que essa ponte for portada para os pipes nomeados do Windows. Até lá, o leitor mostra que o motor não está disponível.
 
 ## Licenças
 
-O motor e as bibliotecas em `openreadera-src.zip` mantêm suas licenças, todas incluídas no arquivo: GPL-2.0 (EraEPUB e CoolReader), AGPL-3.0 (orebridge), FreeType, libjpeg, libpng, libwebp e zlib. Quem distribuir o APK precisa oferecer estas fontes. Mantê-las nesta pasta cumpre essa exigência.
+O motor e as bibliotecas em `openreadera-src.zip` mantêm suas licenças, todas incluídas no arquivo: GPL-2.0 (EraEPUB e CoolReader), AGPL-3.0 (orebridge), FreeType, libjpeg, libpng, libwebp e zlib. Em `openreadera-pdf-src.zip`: AGPL-3.0 (EraPDF e MuPDF), FreeType, jbig2dec, OpenJPEG e libjpeg-turbo. Quem distribuir o APK precisa oferecer estas fontes. Mantê-las nesta pasta cumpre essa exigência.

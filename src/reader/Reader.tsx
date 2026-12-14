@@ -26,6 +26,7 @@ import { useReadingSession } from './readingSession'
 import { useKeepAwake } from './keepAwake'
 import { GoalCountdown, useGoalTimerChoice } from './GoalCountdown'
 import { FocusNudgeLayer } from './FocusNudge'
+import { ScrollPages, type ScrollControl } from './ScrollPages'
 import './reader.css'
 
 export type ReaderProps = {
@@ -39,17 +40,21 @@ export type ReaderProps = {
   /** Opens Configurações over the book (the toolbar's button). */
   onOpenSettings?: () => void
   appearanceSettingsOpen?: boolean
+  /** A PDF: fixed pages, so only colors and the layout apply. */
+  pdf?: boolean
 }
 
 /** The open book in one layout. Changing fonts, sizes or the screen makes a
  * new session; the reading position carries over through its XPointer. */
 // `epoch` is the layout request that opened this session in the engine.
-type Session = { layout: Layout; hash: number; pages: number; cache: PageCache; outline: OutlineItem[]; epoch: number }
+// `requested` is the layout asked for; `layout` is the one the engine took (a
+// scrolled PDF chooses its own page height).
+type Session = { layout: Layout; requested: Layout; hash: number; pages: number; cache: PageCache; outline: OutlineItem[]; epoch: number }
 type SeekDraft = { page: number; origin: { page: number; total: number } }
 
 const searchColor = '#70c7f2'
 
-export default function Reader({ bookId, title, initialCfi, onPosition, onProgress, onClose, onCreatePreset, onOpenSettings, appearanceSettingsOpen = false }: ReaderProps) {
+export default function Reader({ bookId, title, initialCfi, onPosition, onProgress, onClose, onCreatePreset, onOpenSettings, appearanceSettingsOpen = false, pdf = false }: ReaderProps) {
   const host = useRef<HTMLDivElement>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -132,6 +137,13 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   // of the reader's pages side by side. The count shown to the reader is in
   // single pages, as before.
   const columns = session?.layout.columns ?? 1
+  // Pages one under the other, scrolled (Aa › Leitura).
+  const scrolling = !!session?.layout.scroll
+  const scrollControl = useRef<ScrollControl>(null)
+  const scrollingRef = useRef(scrolling)
+  scrollingRef.current = scrolling
+  // Moves through the strip, for the attention reminder.
+  const [scrollStep, setScrollStep] = useState(0)
   const total = session?.pages ?? 0
   const atStart = page <= 0
   const atEnd = !!session && page + 1 >= total
@@ -142,8 +154,9 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   })
   const fakeLook = useMemo(() => ({ ink: prefs.ink, family: prefs.family, size: prefs.size, leading: prefs.leading,
     justify: prefs.alignment === 'justify' || prefs.alignment === 'original', columns }), [prefs.ink, prefs.family, prefs.size, prefs.leading, prefs.alignment, columns])
-  const paperStyle = { backgroundColor: prefs.paper, padding: `16px ${prefs.margins ? prefs.horizontalMargin : 0}px` }
-  const previewing = !layoutPending && controls && panel !== 'appearance' && !!session && !!size
+  // A PDF page brings its own margins (cut to the text by the engine).
+  const paperStyle = { backgroundColor: prefs.paper, padding: `16px ${prefs.margins && !pdf ? prefs.horizontalMargin : 0}px` }
+  const previewing = !layoutPending && controls && panel !== 'appearance' && !!session && !!size && !scrolling
   const seekPosition = session ? { page: page * columns + 1, total: total * columns } : null
   const sliderPosition = seekDraft?.origin ?? seekPosition
   const progress = session && (atEnd ? 100 : Math.min(99, Math.round(100 * page / total)))
@@ -233,7 +246,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
     const layout = layoutFor(size.width, size.height, prefs)
     const hash = configHash(layout)
     const current = latest.current.session
-    if (current && JSON.stringify(current.layout) === JSON.stringify(layout)) return
+    if (current && JSON.stringify(current.requested) === JSON.stringify(layout)) return
     const request = ++layoutRequest.current
     const isCurrent = () => request === layoutRequest.current
     // The page area settles a few pixels narrower right after the reader
@@ -244,7 +257,9 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       setLayoutPending(true)
       engineLayout.current = request
       try {
-        const { pages } = await era.open(bookId, layout)
+        const opened = await era.open(bookId, layout)
+        const { pages } = opened
+        const taken = { ...layout, height: opened.height ?? layout.height }
         if (!isCurrent()) return
         let target = 0
         let kept: string | null = null
@@ -261,7 +276,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
         const outline = current && current.hash === hash ? current.outline : await era.outline(bookId).then(found => withSections(bookId, found).catch(() => found)).catch(() => [])
         if (!isCurrent()) return
         current?.cache.clear()
-        const cache = new PageCache(bookId, layout, hash)
+        const cache = new PageCache(bookId, taken, hash)
         const shown = Math.min(pages - 1, Math.max(0, target))
         await cache.get(shown)
         if (!isCurrent()) return
@@ -269,7 +284,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
         selector.current?.clear()
         setSearchRects([])
         landing.current = kept ? { epoch: request, page: shown, xPath: kept } : null
-        setSession({ layout, hash, pages, cache, outline, epoch: request })
+        setSession({ layout: taken, requested: layout, hash, pages, cache, outline, epoch: request })
         setReturnTo(null)
         setPage(shown)
       } catch (cause) {
@@ -379,7 +394,15 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       change: zoomed => { if (zoomed) selector.current?.clear() },
     })
     zoomer.current = zoom
-    const controller = bindPageSelection(surface, target, () => {
+    const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    const pageBox = () => (scrollingRef.current && scrollControl.current?.frame()) || target
+    const controller = bindPageSelection(surface, pageBox, async (_x, y) => {
+      if (scrollingRef.current) {
+        // The page under the finger becomes the current one, for its text.
+        scrollControl.current?.focusAt(y)
+        await nextFrame()
+        await nextFrame()
+      }
       const { session: current, page: shown } = latest.current
       if (!current) return Promise.resolve(null)
       const key = current.hash + ':' + shown
@@ -396,7 +419,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
     const drag = (offset: number | null) => interactions.current?.drag(offset)
     const disconnect = listenToPage(surface, surface, tap, swipe, drag, () => controller.active())
     function follow(event: MouseEvent) {
-      const area = target!.getBoundingClientRect()
+      const area = pageBox().getBoundingClientRect()
       const x = (event.clientX - area.left) / area.width
       const y = (event.clientY - area.top) / area.height
       const link = linksRef.current.find(l => x >= l.left && x <= l.right && y >= l.top && y <= l.bottom)
@@ -418,7 +441,8 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   const linksRef = useRef<Link[]>([])
   linksRef.current = links
   useEffect(() => { selector.current?.redraw() }, [size, session])
-  zoomAllowed.current = () => ready && !layoutPending && !controls && !panel && !selection && !lock.current
+  zoomAllowed.current = () => ready && !layoutPending && !controls && !panel && !selection && !lock.current && !scrolling
+  const holdingText = useCallback(() => selector.current?.active() ?? false, [])
   // Another page, layout or the menus bring the page back to its size.
   useEffect(() => { zoomer.current?.reset() }, [page, session, size, controls, panel])
 
@@ -472,6 +496,10 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   }
 
   async function turn(forward: boolean) {
+    if (scrolling) {
+      if (ready && !layoutPending && !selection) scrollControl.current?.step(forward)
+      return
+    }
     if (!ready || layoutPending || !session || lock.current || selection || (forward ? atEnd : atStart)) return
     lock.current = true
     setBusy(true)
@@ -622,10 +650,11 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       else showControls(true)
     },
     swipe(forward) {
-      if (panel) return
+      if (panel || scrolling) return
       void turn(forward)
     },
     drag(offset) {
+      if (scrolling) return
       const curling = curlTurn()
       if (!ready || layoutPending || !session || !curling || lock.current || controls || panel) return
       if (offset === null) { void curling.cancel(); return }
@@ -683,7 +712,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
         <header className="sheet-header"><h2 id="reader-appearance-title">Aparência</h2>
           <button type="button" className="picker-close" aria-label="Fechar aparência" onClick={() => setPanel(null)}>×</button>
         </header>
-        <Appearance value={prefs} onCreatePreset={onCreatePreset && (() => { setPanel(null); onCreatePreset() })} onChange={(next: Preferences) => {
+        <Appearance value={prefs} fixed={pdf} onCreatePreset={onCreatePreset && (() => { setPanel(null); onCreatePreset() })} onChange={(next: Preferences) => {
           setPrefs(next)
           void savePreferences(next).catch(cause => setError('Falha ao salvar a aparência. ' + String(cause)))
         }}/>
@@ -704,10 +733,13 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
     {!portalGone && panel !== 'appearance' && <BookPortal paper={prefsReady ? prefs.paper : undefined} ink={prefsReady ? prefs.ink : undefined} leaving={ready} intro={false} title={title}
       status={layoutPending ? 'Preparando as páginas…' : 'Abrindo o livro…'} error={error} onBack={onClose}/>}
     <div className="reader-reading-area" inert={!ready || layoutPending} data-jumping={jumping || undefined}>
-      <div ref={surfaceRef} className="reader-page" style={paperStyle} inert={previewing}>
+      <div ref={surfaceRef} className="reader-page" style={paperStyle} inert={previewing} data-scroll={scrolling || undefined}>
         <div className="reader-host" ref={host}>
-          <canvas ref={canvas} className="reader-page-canvas" aria-label={seekPosition ? `Página ${seekPosition.page} de ${seekPosition.total}` : undefined} role="img"/>
-          <MarkLayer rects={[...rects, ...searchRects]}/>
+          <canvas ref={canvas} className="reader-page-canvas" hidden={scrolling} aria-label={seekPosition ? `Página ${seekPosition.page} de ${seekPosition.total}` : undefined} role="img"/>
+          {!scrolling && <MarkLayer rects={[...rects, ...searchRects]}/>}
+          {scrolling && session && size && <ScrollPages control={scrollControl} cache={session.cache} total={total} columns={columns}
+            height={session.layout.height * size.width / session.layout.width} page={page} marks={marks} found={searchRects}
+            locked={!!selection} holding={holdingText} onPage={setPage} onMove={setScrollStep}/>}
         </div>
       </div>
       {!layoutPending && session && size && <PagePreviews cache={session.cache} marks={marks} found={searchRects.length ? { page, rects: searchRects } : null} trackRef={previewTrack}
@@ -720,7 +752,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       {(!controls || panel === 'appearance') && seekPosition && <span className="reader-fullscreen-count" style={{ color: prefs.ink, backgroundColor: prefs.paper }}>
         {seekPosition.page} / {seekPosition.total}
       </span>}
-      <FocusNudgeLayer page={page} paper={prefs.paper}
+      <FocusNudgeLayer page={scrolling ? scrollStep : page} paper={prefs.paper}
         onShowing={showing => { if (showing) sessionTracker.current?.pause(); else sessionTracker.current?.resume() }}
 reading={ready && !layoutPending && !!session && !controls && !panel && !selection && !scrubbing && !jumping && !error}/>
       {seekPosition && <GoalCountdown tracker={sessionTracker} ink={prefs.ink} paper={prefs.paper} timer={(!controls || panel === 'appearance') && goalTimer}/>}

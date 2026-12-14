@@ -25,6 +25,11 @@ internal class BookFiles(private val activity: Activity, private val send: (Stri
     companion object {
         private const val TAG = "FolioBookFiles"
         const val MIME = "application/epub+zip"
+        const val PDF_MIME = "application/pdf"
+        /** The book's file: "<id>.pdf" for a PDF, "<id>.epub" otherwise. */
+        fun bookFile(dataDir: File, book: String): File =
+            File(dataDir, "books/$book.pdf").takeIf { it.isFile } ?: File(dataDir, "books/$book.epub")
+        fun mimeOf(file: File) = if (file.extension == "pdf") PDF_MIME else MIME
         const val FOLDER = "Códice"
     }
 
@@ -43,10 +48,10 @@ internal class BookFiles(private val activity: Activity, private val send: (Stri
     private fun fail(request: Int, text: String) = reply(request, "error") { put("message", text) }
 
     /** A file name from the title, without the characters file systems refuse. */
-    private fun fileName(title: String): String {
+    private fun fileName(title: String, file: File): String {
         val clean = title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), " ")
             .replace(Regex("\\s+"), " ").trim().trimEnd('.').take(120).trim()
-        return (clean.ifEmpty { "Livro" }) + ".epub"
+        return (clean.ifEmpty { "Livro" }) + "." + file.extension
     }
 
     fun handle(request: JSONObject) {
@@ -55,8 +60,8 @@ internal class BookFiles(private val activity: Activity, private val send: (Stri
         request.optJSONArray("books")?.let { list ->
             val files = (0 until list.length()).mapNotNull { list.optJSONObject(it) }.mapNotNull { item ->
                 val book = item.optString("id")
-                val file = File(activity.dataDir, "books/$book.epub")
-                if (Regex("^[a-f0-9]{64}$").matches(book) && file.isFile) file to fileName(item.optString("title")) else null
+                val file = bookFile(activity.dataDir, book)
+                if (Regex("^[a-f0-9]{64}$").matches(book) && file.isFile) file to fileName(item.optString("title"), file) else null
             }
             if (files.isEmpty()) fail(id, "Baixe os livros antes.") else shareAll(id, files)
             return
@@ -64,9 +69,9 @@ internal class BookFiles(private val activity: Activity, private val send: (Stri
         val book = request.optString("id")
         if (!Regex("^[a-f0-9]{64}$").matches(book)) { fail(id, "Livro inválido."); return }
         // Tauri's app_local_data_dir on Android is dataDir (see CoverWidgets).
-        val file = File(activity.dataDir, "books/$book.epub")
+        val file = bookFile(activity.dataDir, book)
         if (!file.isFile) { fail(id, "Baixe o livro antes."); return }
-        val name = fileName(request.optString("title"))
+        val name = fileName(request.optString("title"), file)
         when (request.optString("action")) {
             "save" -> save(id, file, name)
             "share" -> share(id, file, name)
@@ -86,7 +91,7 @@ internal class BookFiles(private val activity: Activity, private val send: (Stri
                     val resolver = activity.contentResolver
                     val values = ContentValues().apply {
                         put(MediaStore.Downloads.DISPLAY_NAME, name)
-                        put(MediaStore.Downloads.MIME_TYPE, MIME)
+                        put(MediaStore.Downloads.MIME_TYPE, mimeOf(file))
                         put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER)
                         put(MediaStore.Downloads.IS_PENDING, 1)
                     }
@@ -105,9 +110,10 @@ internal class BookFiles(private val activity: Activity, private val send: (Stri
                     folder.mkdirs()
                     var target = File(folder, name)
                     var copy = 1
-                    while (target.exists()) target = File(folder, name.removeSuffix(".epub") + " (${copy++}).epub")
+                    val ext = "." + file.extension
+                    while (target.exists()) target = File(folder, name.removeSuffix(ext) + " (${copy++})" + ext)
                     file.copyTo(target)
-                    MediaScannerConnection.scanFile(activity, arrayOf(target.path), arrayOf(MIME), null)
+                    MediaScannerConnection.scanFile(activity, arrayOf(target.path), arrayOf(mimeOf(file)), null)
                 }
                 reply(request, "saved") { put("where", "Download/$FOLDER") }
             } catch (e: Exception) {
@@ -130,7 +136,8 @@ internal class BookFiles(private val activity: Activity, private val send: (Stri
                 // Two books with the same title get "(2)", "(3)"… after it.
                 var unique = name
                 var n = 2
-                while (!used.add(unique.lowercase())) unique = name.removeSuffix(".epub") + " (${n++}).epub"
+                val ext = "." + file.extension
+                while (!used.add(unique.lowercase())) unique = name.removeSuffix(ext) + " (${n++})" + ext
                 val copy = File(folder, unique)
                 file.copyTo(copy, overwrite = true)
                 unique to FileProvider.getUriForFile(activity, activity.packageName + ".fileprovider", copy)
@@ -141,7 +148,8 @@ internal class BookFiles(private val activity: Activity, private val send: (Stri
             } else Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                 putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris.map { it.second }))
             }
-            intent.type = MIME
+            // Mixed EPUBs and PDFs go as generic documents.
+            intent.type = files.map { mimeOf(it.first) }.distinct().singleOrNull() ?: "application/*"
             intent.clipData = ClipData.newRawUri(uris[0].first, uris[0].second).apply {
                 uris.drop(1).forEach { addItem(ClipData.Item(it.second)) }
             }

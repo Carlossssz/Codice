@@ -485,6 +485,7 @@ function App() {
           onCreatePreset={() => setReaderSettings("appearance")}
           onOpenSettings={() => setReaderSettings("settings")}
           appearanceSettingsOpen={!!readerSettings}
+          pdf={opened.book.format === "pdf"}
         />
         </ErrorBoundary>
       </Suspense>

@@ -428,7 +428,7 @@ export default function Library({ books, importing, opening, status, onImport, o
             picker.current?.click();
           }}><Icon name="import"/>Importar livro</button>
         </div>
-        <input ref={picker} type="file" hidden multiple accept={/Android/i.test(navigator.userAgent) ? "application/epub+zip" : ".epub"} onChange={e => {
+        <input ref={picker} type="file" hidden multiple accept={/Android/i.test(navigator.userAgent) ? "application/epub+zip,application/pdf" : ".epub,.pdf"} onChange={e => {
           onImport(Array.from(e.target.files ?? [])); e.target.value = "";
         }}/>
       </header>}

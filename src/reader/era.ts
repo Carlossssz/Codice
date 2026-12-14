@@ -9,6 +9,8 @@ export type Layout = {
   width: number; height: number; fontSize: number; interline: number; family: string
   ink: string; paper: string; align: Preferences['alignment']; columns: number; marginX: number; marginY: number
   hyphenation: boolean
+  /** Pages scrolled one under the other. A PDF then sets the page height itself. */
+  scroll: boolean
 }
 
 /** Line heights the engine accepts, in percent of the font's own line height. */
@@ -24,7 +26,7 @@ export function layoutFor(width: number, height: number, prefs: Preferences): La
     fontSize: Math.round(prefs.size * ratio),
     interline: nearest(interlines, prefs.leading / 1.25 * 100),
     family: prefs.family, ink: prefs.ink, paper: prefs.paper, align: prefs.alignment, hyphenation: prefs.hyphenation,
-    columns: prefs.spread === 'always' ? 2 : 1,
+    columns: prefs.spread === 'always' ? 2 : 1, scroll: prefs.scroll,
     // The engine applies side margins to each column; in a spread they make
     // the gap between the two pages. One column uses the page's own padding.
     marginX: prefs.spread === 'always' ? Math.round(12 * ratio) : 0, marginY: 0,
@@ -86,7 +88,8 @@ export type SearchHit = { page: number; start: string; end: string; excerpt: str
 export type Link = { page: number; left: number; top: number; right: number; bottom: number }
 
 export const era = {
-  open: (bookId: string, layout: Layout) => invoke<{ pages: number }>('era_open', { bookId, layout }),
+  /** `height`: the height of the pages, which a scrolled PDF chooses itself. */
+  open: (bookId: string, layout: Layout) => invoke<{ pages: number; height?: number }>('era_open', { bookId, layout }),
   close: (bookId: string) => invoke<void>('era_close', { bookId }),
   outline: (bookId: string) => invoke<Chapter[]>('era_outline', { bookId }),
   pageXPath: (bookId: string, page: number) => invoke<string>('era_page_xpath', { bookId, page }),

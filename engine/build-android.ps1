@@ -1,5 +1,5 @@
 # Builds the EraEPUB engine for Android with the NDK, one executable per ABI,
-# into engine/android/<abi>/liberaepub.so. Gradle packs that folder into the
+# into engine/android/<abi>/liberaepub.so, and EraPDF into liberapdf.so. Gradle packs that folder into the
 # APK as native libraries (see src-tauri/gen/android/app/build.gradle.kts).
 #
 # The folder already holds static builds made with Zig (build-musl.sh). Run
@@ -32,4 +32,16 @@ foreach ($abi in 'arm64-v8a', 'armeabi-v7a', 'x86_64') {
   New-Item -ItemType Directory -Force $out | Out-Null
   Copy-Item (Join-Path $build 'liberaepub.so') (Join-Path $out 'liberaepub.so') -Force
   Write-Host "Motor pronto: $out\liberaepub.so"
+
+  # EraPDF (PDF), from pdf/ and openreadera-pdf-src.zip.
+  $pdfBuild = Join-Path $here "build-pdf-$abi"
+  & $cmake -S (Join-Path $here 'pdf') -B $pdfBuild -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" -DCMAKE_BUILD_TYPE=Release `
+    "-DCMAKE_TOOLCHAIN_FILE=$ndk/build/cmake/android.toolchain.cmake" "-DANDROID_ABI=$abi" `
+    -DANDROID_PLATFORM=android-24 -DANDROID_STL=c++_static
+  if ($LASTEXITCODE) { throw "Falha ao configurar o EraPDF para $abi." }
+  & $cmake --build $pdfBuild
+  if ($LASTEXITCODE) { throw "Falha ao compilar o EraPDF para $abi." }
+  $strip = Get-ChildItem (Join-Path $ndk 'toolchains/llvm/prebuilt/*/bin/llvm-strip*') | Select-Object -First 1
+  & $strip.FullName -o (Join-Path $out 'liberapdf.so') (Join-Path $pdfBuild 'liberapdf.so')
+  Write-Host "EraPDF pronto: $out\liberapdf.so"
 }

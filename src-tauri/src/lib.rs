@@ -273,6 +273,8 @@ pub fn run() {
             era::era_search,
             era::era_search_boxes,
             era::era_legacy_ratio,
+            era::pdf_details,
+            era::pdf_cover,
             drive::cloud_account,
             drive::cloud_set_account,
             drive::drive_sync,

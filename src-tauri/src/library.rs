@@ -4,7 +4,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
     time::Duration,
@@ -84,6 +84,8 @@ pub struct Book {
     /// Saved in the connected Google Drive account.
     #[serde(rename = "onDrive")]
     on_drive: bool,
+    /// "epub" or "pdf".
+    format: String,
 }
 
 pub struct Metadata {
@@ -248,6 +250,7 @@ impl Library {
             include_str!("../migrations/021_reading_sessions.sql"),
             include_str!("../migrations/022_archived_sessions.sql"),
             include_str!("../migrations/023_reading_reset.sql"),
+            include_str!("../migrations/024_book_format.sql"),
         ];
         if version as usize > migrations.len() {
             return Err("Esta biblioteca requer uma versão mais recente do leitor.".into());
@@ -268,6 +271,7 @@ impl Library {
         }
         for id in friend_copies.iter().filter(|id| valid_id(id).is_ok()) {
             let _ = fs::remove_file(books.join(format!("{id}.epub")));
+            let _ = fs::remove_file(books.join(format!("{id}.pdf")));
         }
         // If the app closed during deletion, the catalog decides whether
         // to restore the staged copy or finish removing it.
@@ -291,7 +295,8 @@ impl Library {
                 )
                 .map_err(err)?;
             if exists {
-                let original = books.join(format!("{id}.epub"));
+                let extension = if is_pdf_file(&item.path()) { "pdf" } else { "epub" };
+                let original = books.join(format!("{id}.{extension}"));
                 if !original.exists() {
                     fs::rename(item.path(), original).map_err(err)?;
                     continue;
@@ -419,8 +424,21 @@ impl Library {
         }
         Ok(path)
     }
+    /// The book's file in the private folder: "<id>.pdf" for a PDF, and
+    /// "<id>.epub" otherwise (also where a missing EPUB would go).
     pub(crate) fn book_path(&self, id: &str) -> PathBuf {
+        let pdf = self.books.join(format!("{id}.pdf"));
+        if pdf.is_file() {
+            return pdf;
+        }
         self.books.join(format!("{id}.epub"))
+    }
+    /// Where a book's file goes, by its kind.
+    pub(crate) fn book_path_as(&self, id: &str, pdf: bool) -> PathBuf {
+        self.books.join(format!("{id}.{}", if pdf { "pdf" } else { "epub" }))
+    }
+    pub(crate) fn is_pdf(&self, id: &str) -> bool {
+        self.books.join(format!("{id}.pdf")).is_file()
     }
     pub(crate) fn stage_dir(&self) -> &Path {
         &self.stage
@@ -466,7 +484,11 @@ impl Library {
         self.stage(&completed)
     }
     pub fn stage(&self, bytes: &[u8]) -> Result<String> {
-        archive::validate(bytes)?;
+        if is_pdf_bytes(bytes) {
+            archive::validate_pdf(bytes)?;
+        } else {
+            archive::validate(bytes)?;
+        }
         let id = format!("{:x}", Sha256::digest(bytes));
         let _lock = self.db()?;
         let path = self.stage.join(&id);
@@ -491,13 +513,16 @@ impl Library {
                 return Err("Mapa de páginas excede o tamanho do cache.".into());
             }
         }
-        let path = self.book_path(&id);
+        let mut path = self.book_path(&id);
         if !path.exists() {
-            fs::rename(self.stage.join(&id), &path).map_err(err)?;
+            let staged = self.stage.join(&id);
+            path = self.book_path_as(&id, is_pdf_file(&staged));
+            fs::rename(staged, &path).map_err(err)?;
         }
-        tx.execute("INSERT INTO books(id,title,author,publisher,language,description,cover,activity_order)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(activity_order),0)+1 FROM books)) ON CONFLICT(id) DO UPDATE SET activity_order=excluded.activity_order",
-            params![id,m.title,m.author,m.publisher,m.language,m.description,m.cover]).map_err(err)?;
+        let format = if path.extension().is_some_and(|e| e == "pdf") { "pdf" } else { "epub" };
+        tx.execute("INSERT INTO books(id,title,author,publisher,language,description,cover,activity_order,format)
+            VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(activity_order),0)+1 FROM books),?8) ON CONFLICT(id) DO UPDATE SET activity_order=excluded.activity_order",
+            params![id,m.title,m.author,m.publisher,m.language,m.description,m.cover,format]).map_err(err)?;
         if let Some((key, json)) = pages {
             tx.execute(
                 "INSERT OR IGNORE INTO page_maps(book_id,layout_key,map_json) VALUES(?1,?2,?3)",
@@ -563,7 +588,7 @@ impl Library {
     pub fn list(&self) -> Result<Vec<Book>> {
         let db = self.db()?;
         let mut query = db.prepare("SELECT b.id,title,author,publisher,language,description,cover,cfi,
-            COALESCE(b.drive_id IS NOT NULL AND b.drive_account=(SELECT account FROM cloud WHERE singleton=1), 0)
+            COALESCE(b.drive_id IS NOT NULL AND b.drive_account=(SELECT account FROM cloud WHERE singleton=1), 0),format
             FROM books b LEFT JOIN positions p ON b.id=p.book_id ORDER BY activity_order DESC,b.rowid DESC").map_err(err)?;
         let rows = query
             .query_map([], |r| {
@@ -579,6 +604,7 @@ impl Library {
                     description: r.get(5)?,
                     cover: r.get(6)?,
                     cfi: r.get(7)?,
+                    format: r.get(9)?,
                 })
             })
             .map_err(err)?;
@@ -721,4 +747,15 @@ impl Library {
         .map_err(err)?;
         Ok(())
     }
+}
+
+/// A PDF starts with "%PDF-" (some put a few bytes before it).
+pub(crate) fn is_pdf_bytes(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-")
+}
+
+pub(crate) fn is_pdf_file(path: &Path) -> bool {
+    let mut head = [0u8; 1024];
+    let read = fs::File::open(path).and_then(|mut file| file.read(&mut head)).unwrap_or(0);
+    is_pdf_bytes(&head[..read])
 }

@@ -358,10 +358,10 @@ fn forget_old_data_folder(library: &Library, account: &str) -> Result<()> {
     Ok(())
 }
 
-fn file_name(title: &str, author: &str) -> String {
+fn file_name(title: &str, author: &str, pdf: bool) -> String {
     let base = if author.trim().is_empty() { title.trim().to_string() } else { format!("{} - {}", title.trim(), author.trim()) };
     let clean: String = base.chars().map(|c| if c.is_control() || "/\\".contains(c) { ' ' } else { c }).take(180).collect();
-    format!("{}.epub", clean.trim())
+    format!("{}.{}", clean.trim(), if pdf { "pdf" } else { "epub" })
 }
 
 struct LocalBook {
@@ -641,7 +641,12 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
     });
     let (epub_files, hidden_files) = (epub_files??, hidden_files??);
     let mut remote_books: HashMap<String, String> = HashMap::new();
+    // Books uploaded as PDF say so in appProperties.
+    let mut remote_pdfs: HashSet<String> = HashSet::new();
     for file in &epub_files {
+        if let (Some(sha), Some("pdf")) = (file["appProperties"]["sha"].as_str(), file["appProperties"]["format"].as_str()) {
+            remote_pdfs.insert(sha.to_string());
+        }
         let (Some(id), Some(sha)) = (file["id"].as_str(), file["appProperties"]["sha"].as_str()) else { continue };
         if valid_id(sha).is_ok() {
             remote_books.entry(sha.to_string()).or_insert_with(|| id.to_string());
@@ -735,9 +740,10 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
         library
             .db()?
             .execute(
-                "INSERT OR IGNORE INTO books(id,title,author,publisher,language,description,cover,activity_order,drive_account,drive_id)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(activity_order),0)+1 FROM books),?8,?9)",
-                params![sha, book.title, book.author, book.publisher, book.language, book.description, book.cover, account, drive_id],
+                "INSERT OR IGNORE INTO books(id,title,author,publisher,language,description,cover,activity_order,drive_account,drive_id,format)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(activity_order),0)+1 FROM books),?8,?9,?10)",
+                params![sha, book.title, book.author, book.publisher, book.language, book.description, book.cover, account, drive_id,
+                    if remote_pdfs.contains(sha.as_str()) { "pdf" } else { "epub" }],
             )
             .map_err(|e| e.to_string())?;
         if is_hidden {
@@ -993,15 +999,17 @@ fn remove_friends(client: &Client, folder: &str, epubs: &[serde_json::Value], hi
 
 fn upload_book(client: &Client, library: &Library, book: &LocalBook, account: &str, folder: &str) -> Result<()> {
     let path = library.book_path(&book.id);
+    let pdf = library.is_pdf(&book.id);
+    let mime = if pdf { "application/pdf" } else { "application/epub+zip" };
     let file = fs::File::open(&path).map_err(|e| format!("Falha ao ler a cópia local: {e}"))?;
     let size = file.metadata().map_err(|e| e.to_string())?.len();
     let metadata = serde_json::json!({
-        "name": file_name(&book.title, &book.author),
+        "name": file_name(&book.title, &book.author, pdf),
         "parents": [folder],
-        "mimeType": "application/epub+zip",
-        "appProperties": { "codice": "book", "sha": book.id },
+        "mimeType": mime,
+        "appProperties": { "codice": "book", "sha": book.id, "format": if pdf { "pdf" } else { "epub" } },
     });
-    let drive_id = client.upload(metadata, "application/epub+zip", file, size)?.id;
+    let drive_id = client.upload(metadata, mime, file, size)?.id;
     library
         .db()?
         .execute("UPDATE books SET drive_account=?2, drive_id=?3 WHERE id=?1", params![book.id, account, drive_id])
@@ -1076,6 +1084,7 @@ fn download(library: &Library, token: &str, id: &str, progress: &Channel<f64>) -
         return Err("O arquivo do Google Drive não corresponde a este livro.".into());
     }
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    let target = library.book_path_as(id, crate::library::is_pdf_file(temp.path()));
     temp.persist(&target).map_err(|e| e.to_string())?;
     Ok(())
 }

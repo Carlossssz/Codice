@@ -27,6 +27,15 @@
 .reader-reading-area:not([data-jumping]) .reader-preview-deck[aria-hidden=false]:not(:has(.reader-preview-center [data-preview-ready=true], .reader-preview-track[data-strip])) .reader-preview-track { opacity:0; }
 .reader-host { position:relative; width:100%; height:calc(100% - var(--reader-count-space)); overflow:clip; }
 .reader-page-canvas { display:block; width:100%; height:100%; }
+.reader-page-canvas[hidden] { display:none; }
+/* Aa › Leitura › Rolar para baixo: the pages in one strip that scrolls. */
+.reader-page[data-scroll] { touch-action:pan-y; }
+.reader-scroll { position:absolute; inset:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; scrollbar-width:none; }
+.reader-scroll::-webkit-scrollbar { display:none; }
+.reader-scroll[data-locked] { overflow-y:hidden; }
+.reader-scroll-strip { position:relative; width:100%; }
+.reader-scroll-page { position:absolute; left:0; width:100%; }
+.reader-scroll-page canvas { display:block; width:100%; height:100%; }
 .reader-marks { position:absolute; inset:0; pointer-events:none; }
 .reader-marks span { position:absolute; mix-blend-mode:multiply; border-radius:2px; }
 .reader-preview-deck { position:absolute; inset:0; overflow:hidden; touch-action:pan-y; background:#17130f; }

@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { invoke } from "@tauri-apps/api/core";
 
 export interface Metadata {
   title: string;
@@ -46,6 +47,41 @@ export async function thumbnail(file: Blob): Promise<string> {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+/** A PDF starts with "%PDF-", sometimes after a few bytes. */
+export function isPdf(bytes: ArrayBuffer) {
+  const head = new Uint8Array(bytes, 0, Math.min(1024, bytes.byteLength));
+  return new TextDecoder("latin1").decode(head).includes("%PDF-");
+}
+
+/** Title and author written in a PDF (or its file name), and its first page
+ * as the cover. `id` is the book's hash, staged or already in the library. */
+export async function readPdfMetadata(id: string, filename: string): Promise<Metadata> {
+  const details = await invoke<{ title: string; author: string }>("pdf_details", { id })
+    .catch(() => ({ title: "", author: "" }));
+  let cover: string | null = null;
+  try {
+    const raw = await invoke<ArrayBuffer | number[]>("pdf_cover", { id });
+    const packet = raw instanceof ArrayBuffer ? raw : Uint8Array.from(raw).buffer;
+    const view = new DataView(packet);
+    const width = view.getUint32(0, true), height = view.getUint32(4, true);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(packet, 8, width * height * 4), width, height), 0, 0);
+    cover = canvas.toDataURL("image/jpeg", 0.82);
+  } catch {
+    cover = null;
+  }
+  return {
+    title: details.title || filename.replace(/\.pdf$/i, ""),
+    author: details.author,
+    publisher: "",
+    language: "",
+    description: "",
+    cover,
+  };
 }
 
 export async function readMetadata(

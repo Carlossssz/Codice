@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { editBook, readBook, type Book } from "./catalog";
-import { readMetadata, thumbnail } from "./metadata";
+import { readMetadata, readPdfMetadata, thumbnail } from "./metadata";
 
 export default function BookEditor({
   book,
@@ -23,7 +23,9 @@ export default function BookEditor({
     setBusy(true);
     setError("");
     try {
-      const original = await readMetadata(await readBook(book.id), book.title + ".epub");
+      const original = book.format === "pdf"
+        ? await readPdfMetadata(book.id, book.title + ".pdf")
+        : await readMetadata(await readBook(book.id), book.title + ".epub");
       setTitle(original.title);
       setAuthor(original.author);
       setCover(original.cover);
@@ -112,7 +114,7 @@ export default function BookEditor({
         {book.downloaded && <button type="button" className="editor-restore" disabled={busy} onClick={() => void restore()}>
           Restaurar dados originais
         </button>}
-        {restored && <p className="editor-restored" role="status">Título, autor e capa voltaram aos do arquivo EPUB. Toque em Salvar para manter.</p>}
+        {restored && <p className="editor-restored" role="status">Título, autor e capa voltaram aos do arquivo {book.format === "pdf" ? "PDF" : "EPUB"}. Toque em Salvar para manter.</p>}
         {error && <p role="alert">{error}</p>}
         <footer>
           <button autoFocus type="button" disabled={busy} onClick={close}>
