@@ -109,6 +109,15 @@ fn weigh(library: &Library, account: &str, folder: Option<&str>, id: &str, chang
     }
     let kind = file["appProperties"]["codice"].as_str().unwrap_or("");
     let sha = file["appProperties"]["sha"].as_str().filter(|sha| valid_id(sha).is_ok());
+    if kind == "profiles" {
+        // The list of profiles joins on its own (profiles.rs), without a full sync.
+        crate::profiles::seen(library, account, id, file["md5Checksum"].as_str())?;
+        return Ok(false);
+    }
+    // Another profile's data does not concern the profile in use.
+    if kind != "book" && file["appProperties"]["profile"].as_str().map(String::from) != library.profiles()?.drive_mark() {
+        return Ok(false);
+    }
     let hidden = match (kind, sha) {
         ("book", Some(sha)) => {
             let linked = exists(library, "SELECT EXISTS(SELECT 1 FROM books WHERE id=?1 AND drive_id=?2)", params![sha, id])?;
@@ -162,7 +171,7 @@ mod tests {
     #[test]
     fn own_writes_do_not_count() {
         let root = tempfile::tempdir().unwrap();
-        let library = Library::open(root.path()).unwrap();
+        let library = Library::open_test(root.path());
         // Nothing made here: the check that skips a sync runs and says so.
         assert!(!crate::drive::pending(&library).unwrap());
         let me = "eu@gmail.com";
@@ -187,12 +196,18 @@ mod tests {
         assert!(!weigh(json!({ "fileId": "z", "removed": true })));
         // The folder "Códice" went to the trash.
         assert!(weigh(json!({ "fileId": "pasta", "file": { "trashed": true } })));
+        // Another profile's file changed; the list of profiles changed.
+        assert!(!weigh(json!({ "fileId": "f9", "file": { "ownedByMe": true, "md5Checksum": "1",
+            "appProperties": { "codice": "state", "sha": sha, "profile": "0123456789ab" } } })));
+        assert!(!weigh(json!({ "fileId": "p", "file": { "ownedByMe": true, "md5Checksum": "1", "appProperties": { "codice": "profiles" } } })));
+        assert!(library.profiles().unwrap().due);
     }
 
     #[test]
     fn a_sync_takes_in_only_the_changes_it_saw() {
         let root = tempfile::tempdir().unwrap();
-        let library = Library::open(root.path()).unwrap();
+        let library = Library::open_test(root.path());
+
         let me = "eu@gmail.com";
         assert_eq!(stale(&library, me).unwrap(), (1, true));
         library.db().unwrap().execute("INSERT INTO drive_feed(account,token,stale) VALUES(?1,'t',2)", [me]).unwrap();

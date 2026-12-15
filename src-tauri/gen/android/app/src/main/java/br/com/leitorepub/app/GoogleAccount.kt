@@ -3,6 +3,8 @@ package br.com.leitorepub.app
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Activity
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -84,10 +86,22 @@ class GoogleAccount(private val activity: AppCompatActivity, private val reply: 
         if (pending != request) return@addOnSuccessListener
         val intent = result.pendingIntent
         if (result.hasResolution() && intent != null) {
-          consent.launch(IntentSenderRequest.Builder(intent.intentSender).build())
+          // On a network with no real internet (Wi-Fi without connection),
+          // Play services can't hand out the token quietly and asks for its
+          // own screen, which only fails. Opening it took the page away and
+          // back, and each return started another sync: an endless loop.
+          if (!online()) fail(request, "error", OFFLINE)
+          else consent.launch(IntentSenderRequest.Builder(intent.intentSender).build())
         } else deliver(request, account, result)
       }
-      .addOnFailureListener { error -> if (pending == request) fail(request, "error", describe(error)) }
+      .addOnFailureListener { error -> if (pending == request) fail(request, "error", if (online()) describe(error) else OFFLINE) }
+  }
+
+  /** Whether Android confirmed that the network reaches the internet. */
+  private fun online(): Boolean {
+    val manager = activity.getSystemService(ConnectivityManager::class.java) ?: return true
+    val capabilities = manager.getNetworkCapabilities(manager.activeNetwork ?: return false) ?: return false
+    return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
   }
 
   private fun revoke(request: Int, account: String) {
@@ -112,7 +126,7 @@ class GoogleAccount(private val activity: AppCompatActivity, private val reply: 
     return when (code) {
       // DEVELOPER_ERROR: the app's OAuth client is missing or does not match this build.
       10 -> "O Códice ainda não está registrado no Google Cloud para este aparelho (erro 10)."
-      7 -> "Sem conexão com o Google."
+      7 -> OFFLINE
       else -> error.localizedMessage ?: "Falha ao entrar com o Google."
     }
   }
@@ -127,5 +141,9 @@ class GoogleAccount(private val activity: AppCompatActivity, private val reply: 
     if (pending == request) { pending = null; pendingAccount = null }
     reply(JSONObject().put("kind", "google").put("request", request).put("ok", false)
       .put("reason", reason).put("message", message).toString())
+  }
+
+  private companion object {
+    const val OFFLINE = "Sem conexão com o Google."
   }
 }

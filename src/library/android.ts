@@ -48,7 +48,23 @@ export function listenForReaderTouches(touch: (event: ReaderTouch) => void) {
   return () => readerTouches.removeEventListener('touch', listener)
 }
 
+/** Before a profile opens (the list of profiles), only Google's replies are
+ * heard. No "ready": books sent to the app wait for the library. */
+export function listenForGoogle() {
+  const port = window.FolioWidget
+  if (!port) return
+  port.onmessage = ({ data }) => {
+    let request
+    try { request = JSON.parse(data) } catch { return }
+    if (request?.kind === 'google' && Number.isSafeInteger(request.request)) {
+      googleReplies.dispatchEvent(new CustomEvent('reply', { detail: request }))
+    }
+  }
+  return () => { if (port.onmessage) port.onmessage = null }
+}
+
 export function listenForAndroidRead(open: (request: ReadRequest) => void) {
+
   const port = window.FolioWidget
   if (!port) return
   port.onmessage = ({ data }) => {

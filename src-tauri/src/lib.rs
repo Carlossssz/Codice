@@ -6,6 +6,7 @@ mod feed;
 mod era;
 mod library;
 mod page_maps;
+mod profiles;
 mod reading_items;
 mod reading_sessions;
 mod translate;
@@ -281,7 +282,20 @@ pub fn run() {
             drive::drive_pending,
             drive::drive_download,
             drive::drive_trash_pending,
-            drive::remove_download
+            drive::remove_download,
+            profiles::profile_state,
+            profiles::profile_create,
+            profiles::profile_rename,
+            profiles::profile_set_icon,
+            profiles::profiles_book_reading,
+            profiles::profiles_book_reading_fetch,
+            profiles::profiles_ranking,
+            profiles::profiles_ranking_fetch,
+            profiles::profile_delete,
+            profiles::profile_activate,
+            profiles::profile_leave,
+            profiles::profiles_sync
+
         ])
         .run(tauri::generate_context!())
         .expect("Falha ao iniciar o leitor");

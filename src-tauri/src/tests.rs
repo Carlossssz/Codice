@@ -38,7 +38,7 @@ fn valid_reflowable_container() {
 #[test]
 fn mobile_transfer_requires_contiguous_chunks_and_validates_on_completion() {
     let root = tempfile::tempdir().unwrap();
-    let library = Library::open(root.path()).unwrap();
+    let library = Library::open_test(root.path());
     let bytes = epub(&[]);
     let token = "10112233445566778899aabbccddeeff";
     assert!(library
@@ -66,7 +66,7 @@ fn upgrade_from_v1_keeps_existing_rows_and_installs_foreign_keys() {
     let id = "a".repeat(64);
     db.execute("INSERT INTO books(id,title,author,publisher,language,description) VALUES(?,'Título','','','','')",[&id]).unwrap();
     drop(db);
-    let library = Library::open(root.path()).unwrap();
+    let library = Library::open_test(root.path());
     let db = library.db().unwrap();
     db.execute("INSERT INTO collections(id,name) VALUES('c','Coleção')", [])
         .unwrap();
@@ -111,7 +111,7 @@ fn enforces_expanded_resource_limit() {
 fn import_duplicate_edit_resume_and_reopen() {
     let root = tempfile::tempdir().unwrap();
     let bytes = epub(&[]);
-    let library = Library::open(root.path()).unwrap();
+    let library = Library::open_test(root.path());
     let id = library.stage(&bytes).unwrap();
     library
         .import(id.clone(), metadata("Inicial"), None)
@@ -126,11 +126,15 @@ fn import_duplicate_edit_resume_and_reopen() {
     assert_eq!(
         std::fs::read_dir(root.path().join("books"))
             .unwrap()
+            .filter(|item| item.as_ref().unwrap().path().extension().is_some_and(|e| e == "epub"))
             .count(),
         1
     );
+    // The original details stay beside the file, for the other profiles.
+    assert!(root.path().join("books").join(format!("{id}.json")).is_file());
+
     drop(library);
-    let reopened = Library::open(root.path()).unwrap();
+    let reopened = Library::open_test(root.path());
     assert_eq!(reopened.read(&id).unwrap(), bytes);
     assert_eq!(
         reopened.get_preferences().unwrap().as_deref(),
@@ -145,7 +149,7 @@ fn import_duplicate_edit_resume_and_reopen() {
 #[test]
 fn latest_activity_orders_imports_and_reopened_books() {
     let root = tempfile::tempdir().unwrap();
-    let library = Library::open(root.path()).unwrap();
+    let library = Library::open_test(root.path());
     let first = library.stage(&epub(&[])).unwrap();
     let second = library
         .stage(&epub(&[("OPS/second.txt", b"second")]))
@@ -174,13 +178,13 @@ fn latest_activity_orders_imports_and_reopened_books() {
     assert_eq!(listed_first(&library), first);
     library.record_open(&second).unwrap();
     drop(library);
-    assert_eq!(listed_first(&Library::open(root.path()).unwrap()), second);
+    assert_eq!(listed_first(&Library::open_test(root.path())), second);
 }
 
 #[test]
 fn rejects_unknown_images_ids_and_positions() {
     let root = tempfile::tempdir().unwrap();
-    let library = Library::open(root.path()).unwrap();
+    let library = Library::open_test(root.path());
     assert!(library
         .import("../x".into(), metadata("Teste"), None)
         .is_err());
@@ -198,7 +202,7 @@ fn rejects_unknown_images_ids_and_positions() {
 #[test]
 fn drive_previews_belong_to_their_account_and_deletions_wait_for_the_trash() {
     let root = tempfile::tempdir().unwrap();
-    let library = Library::open(root.path()).unwrap();
+    let library = Library::open_test(root.path());
     let id = library.stage(&epub(&[])).unwrap();
     library.import(id.clone(), metadata("Na nuvem"), None).unwrap();
     {
@@ -244,7 +248,7 @@ fn drive_details_follow_the_newest_change() {
     assert_eq!(details_step(false, None, None, None), DetailsStep::Send);
 
     let root = tempfile::tempdir().unwrap();
-    let library = Library::open(root.path()).unwrap();
+    let library = Library::open_test(root.path());
     let id = library.stage(&epub(&[])).unwrap();
     library.import(id.clone(), metadata("Antigo"), None).unwrap();
 
@@ -268,7 +272,7 @@ fn drive_details_follow_the_newest_change() {
 fn reading_state_quotes_and_colors_join_across_devices() {
     use crate::drive_data::*;
     let root = tempfile::tempdir().unwrap();
-    let library = Library::open(root.path()).unwrap();
+    let library = Library::open_test(root.path());
     let id = library.stage(&epub(&[])).unwrap();
     library.import(id.clone(), metadata("Livro"), None).unwrap();
 
@@ -368,7 +372,7 @@ fn reading_state_quotes_and_colors_join_across_devices() {
 fn collections_join_across_devices() {
     use crate::drive_data::*;
     let root = tempfile::tempdir().unwrap();
-    let library = Library::open(root.path()).unwrap();
+    let library = Library::open_test(root.path());
     let a = library.stage(&epub(&[])).unwrap();
     library.import(a.clone(), metadata("Livro A"), None).unwrap();
     let b = library.stage(&epub(&[("OPS/b.xhtml", b"<p>B</p>")])).unwrap();
@@ -453,7 +457,7 @@ fn validates_a_real_epub() {
 fn reading_sessions_grow_and_join_across_devices() {
     use crate::reading_sessions::*;
     let root = tempfile::tempdir().unwrap();
-    let library = Library::open(root.path()).unwrap();
+    let library = Library::open_test(root.path());
     let id = library.stage(&epub(&[])).unwrap();
     library.import(id.clone(), metadata("Livro"), None).unwrap();
     let session = |id: &str, seconds: i64, pages: i64| Session {
@@ -504,4 +508,153 @@ fn reading_sessions_grow_and_join_across_devices() {
     let later = Session { started_at: 3_000_000, ended_at: 3_060_000, ..session("c1", 60, 2) };
     library.record_session(&id, &later).unwrap();
     assert_eq!(library.sessions(None).unwrap().len(), 1);
+}
+
+#[test]
+fn profiles_share_the_books_and_keep_everything_else_apart() {
+    let root = tempfile::tempdir().unwrap();
+    let bytes = epub(&[]);
+    let library = Library::open_test(root.path());
+    let id = library.stage(&bytes).unwrap();
+    library.import(id.clone(), metadata("Original"), None).unwrap();
+    library.edit(&id, "Da Ana", "Ana", None).unwrap();
+    library.save_position(&id, "epubcfi(/6/2!/4/2:0)").unwrap();
+    library.set_preferences(r#"{"fontSize":18}"#).unwrap();
+    // A second profile lists the book with its original details and nothing else of the first.
+    let other = crate::profiles::create(&library, "Bia").unwrap();
+    assert!(crate::profiles::create(&library, "bia").is_err());
+    crate::profiles::activate(&library, &other.id).unwrap();
+    let books = serde_json::to_value(library.list().unwrap()).unwrap();
+    assert_eq!(books[0]["title"], "Original");
+    assert!(books[0]["cfi"].is_null());
+    assert_eq!(library.get_preferences().unwrap(), None);
+    library.edit(&id, "Da Bia", "Bia", None).unwrap();
+    // Back to the first profile, as it was left.
+    drop(library);
+    let reopened = Library::open_test(root.path());
+    let first = reopened.profiles().unwrap().profiles[0].id.clone();
+    crate::profiles::activate(&reopened, &first).unwrap();
+    let books = serde_json::to_value(reopened.list().unwrap()).unwrap();
+    assert_eq!(books[0]["title"], "Da Ana");
+    assert_eq!(reopened.get_preferences().unwrap().as_deref(), Some(r#"{"fontSize":18}"#));
+    // The profile in use cannot be deleted; another one can, with its data.
+    assert!(crate::profiles::delete(&reopened, &first).is_err());
+    crate::profiles::delete(&reopened, &other.id).unwrap();
+    assert!(!crate::profiles::folder_of(root.path(), &other.id).exists());
+    assert_eq!(reopened.profiles().unwrap().visible().len(), 1);
+}
+
+#[test]
+fn the_same_position_or_state_again_is_not_a_change() {
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::open_test(root.path());
+    let id = library.stage(&epub(&[])).unwrap();
+    library.import(id.clone(), metadata("Livro"), None).unwrap();
+    library.save_position(&id, "epubcfi(/6/2!/4/2:0)").unwrap();
+    library.set_state(&id, Some("Em leitura"), Some(10)).unwrap();
+    let state = |library: &Library| {
+        library.db().unwrap().query_row("SELECT updated_at, dirty FROM book_state WHERE book_id=?1", [&id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap()
+    };
+    // As if sent to Drive, with an older date than now.
+    library.db().unwrap().execute("UPDATE book_state SET dirty=0, updated_at=5 WHERE book_id=?1", [&id]).unwrap();
+    // The book opened where it was, and the same percentage reported again.
+    library.save_position(&id, "epubcfi(/6/2!/4/2:0)").unwrap();
+    library.set_state(&id, None, Some(10)).unwrap();
+    library.set_state(&id, Some("Em leitura"), None).unwrap();
+    assert_eq!(state(&library), (5, 0));
+    // A real change is newer and goes to Drive.
+    library.save_position(&id, "epubcfi(/6/4!/4/2:0)").unwrap();
+    assert_eq!(state(&library).1, 1);
+    library.db().unwrap().execute("UPDATE book_state SET dirty=0, updated_at=5 WHERE book_id=?1", [&id]).unwrap();
+    library.set_state(&id, None, Some(11)).unwrap();
+    assert!(state(&library).0 > 5 && state(&library).1 == 1);
+}
+
+fn ranking_first(library: &Library) -> String {
+
+    crate::profiles::ranking(library).unwrap()[0].name.clone()
+}
+
+#[test]
+fn a_book_shows_how_far_the_other_profiles_are() {
+
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::open_test(root.path());
+    let id = library.stage(&epub(&[])).unwrap();
+    library.import(id.clone(), metadata("Livro"), None).unwrap();
+    library.set_state(&id, None, Some(42)).unwrap();
+    let ana = library.profiles().unwrap().active.clone().unwrap();
+    let session = |id: &str, seconds: i64, at: i64| crate::reading_sessions::Session { id: id.into(), started_at: at - seconds * 1000, ended_at: at, seconds, pages: 3, fraction: 0.01 };
+    library.record_session(&id, &session("s1", 600, 1_000_000)).unwrap();
+    // One profile never opened here and one that has not started the book are left out.
+    let bia = crate::profiles::create(&library, "Bia").unwrap();
+    crate::profiles::create(&library, "Caio").unwrap();
+    crate::profiles::activate(&library, &bia.id).unwrap();
+    let others = crate::profiles::others_reading(&library, &id).unwrap();
+    assert_eq!(others.len(), 1);
+    assert_eq!((others[0].id.as_str(), others[0].progress), (ana.as_str(), Some(42)));
+    assert_eq!(others[0].seconds, 600);
+    // The ranking, the most first, with the profile in use among them.
+    let ranking = crate::profiles::ranking(&library).unwrap();
+    let names: Vec<(&str, i64, bool)> = ranking.iter().map(|p| (p.name.as_str(), p.seconds, p.current)).collect();
+    assert_eq!(names[..2], [("Teste", 600, false), ("Bia", 0, true)]);
+    assert_eq!(ranking.len(), 3);
+    library.record_session(&id, &session("s2", 900, 2_000_000)).unwrap();
+    assert_eq!(ranking_first(&library), "Bia");
+    // Read from Drive, newer than any copy here: the total of Caio.
+    let caio = library.profiles().unwrap().visible().into_iter().find(|p| p.name == "Caio").unwrap();
+    library.db().unwrap().execute("INSERT INTO other_totals(profile,file_id,version,seconds,last_at) VALUES(?1,'t','m',5000,9)", [&caio.id]).unwrap();
+    assert_eq!(ranking_first(&library), "Caio");
+    // The profile in use is not among the others.
+    library.set_state(&id, Some("Lidos"), Some(100)).unwrap();
+    crate::profiles::activate(&library, &ana).unwrap();
+    let others = crate::profiles::others_reading(&library, &id).unwrap();
+    assert_eq!(others.len(), 1);
+    assert_eq!((others[0].name.as_str(), others[0].status.as_deref()), ("Bia", Some("Lidos")));
+    // Read from Drive on another device: the newest wins, and the legacy
+    // profile is the one whose files have no mark.
+    let caio = library.profiles().unwrap().visible().into_iter().find(|p| p.name == "Caio").unwrap();
+    library.db().unwrap().execute(
+        "INSERT INTO other_states(profile,book_id,file_id,version,status,progress,updated_at) VALUES(?1,?2,'f1','m1',NULL,70,1),(?3,?2,'f2','m2',NULL,10,1)",
+        rusqlite::params![caio.id, id, bia.id],
+    ).unwrap();
+    let others = crate::profiles::others_reading(&library, &id).unwrap();
+    let progress = |name: &str| others.iter().find(|o| o.name == name).map(|o| (o.status.clone(), o.progress));
+    assert_eq!(progress("Caio"), Some((None, Some(70))));
+    // Bia read it to the end on this device, later than the copy from Drive.
+    assert_eq!(progress("Bia"), Some((Some("Lidos".into()), Some(100))));
+    crate::profiles::activate(&library, &bia.id).unwrap();
+    library.db().unwrap().execute(
+        "INSERT INTO other_states(profile,book_id,file_id,version,status,progress,updated_at) VALUES('',?1,'f3','m3',NULL,88,?2)",
+        rusqlite::params![id, i64::MAX],
+    ).unwrap();
+    let others = crate::profiles::others_reading(&library, &id).unwrap();
+    assert_eq!(others.iter().find(|o| o.id == ana).map(|o| o.progress), Some(Some(88)));
+    assert!(crate::profiles::others_reading(&library, "../x").is_err());
+}
+
+#[test]
+fn the_first_profile_takes_the_library_from_before_profiles() {
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::open_test(root.path());
+    let bytes = epub(&[]);
+    let id = library.stage(&bytes).unwrap();
+    library.import(id.clone(), metadata("Antigo"), None).unwrap();
+    // As the app was before profiles: one database at the root, no profiles.json.
+    let first = library.profiles().unwrap().active.clone().unwrap();
+    drop(library);
+    let folder = crate::profiles::folder_of(root.path(), &first);
+    std::fs::rename(folder.join("library.sqlite3"), root.path().join("library.sqlite3")).unwrap();
+    std::fs::remove_dir_all(root.path().join("profiles")).unwrap();
+    std::fs::remove_file(root.path().join("profiles.json")).unwrap();
+    std::fs::remove_file(root.path().join("books").join(format!("{id}.json"))).unwrap();
+    let library = Library::open(root.path()).unwrap();
+    assert!(library.db().is_err());
+    let profile = crate::profiles::create(&library, "Carlos").unwrap();
+    assert!(crate::profiles::activate(&library, &profile.id).unwrap());
+    assert!(!root.path().join("library.sqlite3").exists());
+    assert_eq!(serde_json::to_value(library.list().unwrap()).unwrap()[0]["title"], "Antigo");
+    assert!(library.profiles().unwrap().find(&profile.id).unwrap().legacy);
+    // Its books are shared with the profiles made after it.
+    assert!(root.path().join("books").join(format!("{id}.json")).is_file());
 }

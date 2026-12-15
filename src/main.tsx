@@ -12,7 +12,7 @@ import { onBackButtonPress } from "@tauri-apps/api/app";
 import Library from "./library/Library";
 import BookEditor from "./library/BookEditor";
 import { loadBookStates, seedBookStates, updateBookDetails } from "./library/libraryState";
-import { collectionRequests, listenForAndroidRead, refreshWidgets } from "./library/android";
+import { collectionRequests, listenForAndroidRead, listenForGoogle, refreshWidgets } from "./library/android";
 import {
   listBooks,
   deleteBook,
@@ -21,7 +21,11 @@ import {
   savePosition,
   type Book,
 } from "./library/catalog";
-import { cloudAccount, downloadBook, drivePending, removeDownload, setCloudAccount, syncDrive, trashOnDrive } from "./library/cloud";
+import { cloudAccount, downloadBook, drivePending, removeDownload, setCloudAccount, syncDrive, syncProfiles, trashOnDrive } from "./library/cloud";
+import {
+  forgetOtherProfiles, leaveProfile, profileState, setProfileScope, type Profile, type ProfileState,
+} from "./library/profiles";
+import { ProfilesPage } from "./library/ProfilePicker";
 import { connectGoogle, disconnectGoogle, googleAvailable, GoogleCancelled } from "./library/google";
 import { Welcome, welcomeSeen } from "./library/Welcome";
 import "./style.css";
@@ -59,7 +63,8 @@ function ImportIndicator({ name, percent }: ImportProgress) {
   </div>;
 }
 
-function App() {
+function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged: () => void }) {
+  const [profilesOpen, setProfilesOpen] = useState(false);
   const [books, setBooks] = useState<Book[]>([]);
   // The book open; "at", a quote to open at (the quote widget).
   const [opened, setOpened] = useState<{ book: Book; at?: string } | null>(null);
@@ -121,6 +126,8 @@ function App() {
           offlinePending.current = false;
           const report = await syncDrive(current);
           lastSync.current = Date.now();
+          // Deleted on another device: back to the list of profiles.
+          if (report.profileGone) { location.reload(); return; }
           if (report.reading) await loadBookStates();
           if (report.collections) window.dispatchEvent(new Event("codice-collections"));
           await refresh();
@@ -132,8 +139,12 @@ function App() {
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         if (offlineError.test(message)) offlinePending.current = true;
+        // Any other failure waits as long as a sync that worked: coming back
+        // to the app does not try again right away (a screen Google opened
+        // and closed also brings the app back), so errors can't repeat.
+        else lastSync.current = Date.now();
         if (offlineError.test(message)) { if (!quiet) flash("Sem internet para sincronizar."); }
-        else setErrorNotice({ title: "Falha na sincronização com o Google Drive", message });
+        else if (!(e instanceof GoogleCancelled)) setErrorNotice({ title: "Falha na sincronização com o Google Drive", message });
       } finally {
         syncRun.current = null;
         setSyncing(false);
@@ -173,15 +184,27 @@ function App() {
   const connectAccount = useCallback(async () => {
     try {
       const chosen = await connectGoogle(accountRef.current);
+      await syncRun.current?.done;
+      // What this profile changed goes to the account it was in, if any.
+      if (accountRef.current && await drivePending().catch(() => false)) await sync(true);
       await setCloudAccount(chosen);
       changeAccount(chosen);
       setWelcome(false);
-      await refresh();
-      void sync();
+      // Signed in: the user picks one of the account's profiles, or makes one.
+      await leaveProfile();
+      location.reload();
     } catch (e) {
       if (!(e instanceof GoogleCancelled)) setErrorNotice({ title: "Falha ao conectar a conta Google", message: e instanceof Error ? e.message : String(e) });
     }
   }, [changeAccount, refresh, sync]);
+  /** The list of profiles opens over the library, in this profile; it is left
+   * only when another opens, and what is still to reach Drive goes first. */
+  const switchProfile = useCallback(async () => { setProfilesOpen(true); }, []);
+  const beforeSwitch = useCallback(async () => {
+    await flushPosition();
+    await syncRun.current?.done;
+    if (accountRef.current && navigator.onLine && await drivePending().catch(() => false)) await sync(true);
+  }, [sync]);
   const disconnectAccount = useCallback(async () => {
     const current = accountRef.current;
     if (!current) return;
@@ -429,7 +452,9 @@ function App() {
         <BookPortal leaving={false} status={openingStatus} error=""
           onBack={() => { openIntent.current++; setOpeningBook(false); }}/>
       </div>}
-      <div inert={openingBook} hidden={!!opened && !readerSettings} className={readerSettings ? "reader-settings-route" : undefined}>
+      {profilesOpen && <ProfilesPage current={profile} onClose={() => setProfilesOpen(false)}
+        onBeforeSwitch={beforeSwitch} onChanged={onProfileChanged}/>}
+      <div inert={openingBook || profilesOpen} hidden={!!opened && !readerSettings} className={readerSettings ? "reader-settings-route" : undefined}>
         <Library
           key={libraryVisit}
           books={books}
@@ -458,9 +483,13 @@ function App() {
           onSync={() => sync()}
           onConnect={connectAccount}
           onDisconnect={disconnectAccount}
+          profileName={profile.name}
+          profileIcon={profile.icon}
+          onSwitchProfile={switchProfile}
           onReturnToReader={readerSettings ? () => setReaderSettings(false) : undefined}
           readerPage={readerSettings || undefined}
-          handlesBack={!opened && !openingBook}
+          handlesBack={!opened && !openingBook && !profilesOpen}
+
           onNotice={flash}
         />
       </div>
@@ -508,12 +537,62 @@ function App() {
     </>
   );
 }
+/** Who is reading. The library opens in a profile; without one, the list of
+ * profiles comes first (after signing in to Google, the account's). Opening
+ * another profile reloads the page, so nothing of the previous one stays. */
+function Root() {
+  const [state, setState] = useState<ProfileState | null>(null);
+  const [welcome, setWelcome] = useState(false);
+  const [notice, setNotice] = useState("");
+  const load = useCallback(async () => {
+    const next = await profileState();
+    forgetOtherProfiles(next.known);
+    setState(next);
+    return next;
+  }, []);
+  useEffect(() => {
+    if (!isTauri()) return;
+    // The library listens to Android once a profile is open; here, only Google.
+    const stop = listenForGoogle();
+    load().then(next => {
+      if (!next.active && !next.account && googleAvailable() && !welcomeSeen()) setWelcome(true);
+    }).catch(e => setNotice(e instanceof Error ? e.message : String(e)));
+    return stop;
+  }, [load]);
+
+  if (!isTauri()) return <App profile={{ id: "web", name: "Navegador", legacy: true, createdAt: 0, updatedAt: 0 }} onProfileChanged={() => undefined}/>;
+  if (state?.active) {
+    setProfileScope(state.active.id);
+    return <App profile={state.active} onProfileChanged={() => void load()}/>;
+  }
+  if (!state) return notice ? <div className="library-opening">
+    <BookPortal leaving={false} status="" intro={false} onBack={() => location.reload()} error={"Os perfis não abriram. " + notice}/>
+  </div> : null;
+  if (welcome) return <Welcome onSkip={() => setWelcome(false)} onConnect={async () => {
+    try {
+      const chosen = await connectGoogle(null);
+      await setCloudAccount(chosen);
+      await load();
+    } catch (e) {
+      if (!(e instanceof GoogleCancelled)) setNotice(e instanceof Error ? e.message : String(e));
+    }
+    setWelcome(false);
+  }}/>;
+  return <>
+    <ProfilesPage/>
+    {notice && <div className="app-error-toast">
+      <div role="alert"><strong>Perfis</strong><p>{notice}</p></div>
+      <button type="button" aria-label="Fechar aviso" onClick={() => setNotice("")}>×</button>
+    </div>}
+  </>;
+}
 // Anything else that fails reloads the app on the way back to the library.
 createRoot(document.getElementById("root")!).render(
   <ErrorBoundary fallback={message => <div className="library-opening">
     <BookPortal leaving={false} status="" intro={false} onBack={() => location.reload()}
       error={"O Códice encontrou um erro. " + message}/>
   </div>}>
-    <App />
+    <Root />
   </ErrorBoundary>,
 );
+

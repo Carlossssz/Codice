@@ -1,3 +1,4 @@
+import { profileStorage } from '../library/profileStorage'
 import { useEffect, useRef, useState } from 'react'
 import { IDLE_MS } from './readingSession'
 
@@ -6,7 +7,7 @@ const key = 'codice.keepAwake'
 /** Whether the screen stays on while a book is open (on unless turned off in
  * Configurações › Leitura, "+10 min de tela"). Kept on the device. */
 export function keepAwake(): boolean {
-  try { return localStorage.getItem(key) !== 'off' } catch { return true }
+  try { return profileStorage.getItem(key) !== 'off' } catch { return true }
 }
 
 const changed = 'codice-keep-awake'
@@ -14,7 +15,7 @@ const changed = 'codice-keep-awake'
 /** Kept, and applied at once to the reader if it is open (the choice is in
  * Configurações). */
 export function setKeepAwake(on: boolean) {
-  try { localStorage.setItem(key, on ? 'on' : 'off') } catch { /* unavailable storage keeps the default */ }
+  try { profileStorage.setItem(key, on ? 'on' : 'off') } catch { /* unavailable storage keeps the default */ }
   window.dispatchEvent(new Event(changed))
 }
 

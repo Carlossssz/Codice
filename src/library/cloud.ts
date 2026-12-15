@@ -4,6 +4,7 @@
 // quotes and bookmarks, and the page colors. Other settings stay on the device.
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { googleToken } from './google'
+import type { OtherReading, RankedProfile } from './profiles'
 
 export type SyncReport = {
   added: number; uploaded: number; updated: number; removed: number; failed: string[]
@@ -13,11 +14,14 @@ export type SyncReport = {
   colors: boolean
   /** Collections came from another device. */
   collections?: boolean
+  /** The profile in use was deleted on another device. */
+  profileGone?: boolean
 }
 
 const auth = 'auth:'
 const plain = (error: unknown) => {
   const text = error instanceof Error ? error.message : String(error)
+  if (error instanceof Error && !text.startsWith(auth)) return error
   return new Error(text.startsWith(auth) ? 'Falha no acesso ao Google Drive:' + text.slice(auth.length) : text)
 }
 
@@ -41,7 +45,25 @@ export const removeDownload = (id: string) => invoke<void>('remove_download', { 
 export const syncDrive = (account: string) =>
   withToken(account, token => invoke<SyncReport>('drive_sync', { token, account }))
 
+/** Joins this device's list of profiles with the account's; true when the
+ * profile in use was deleted on another device. */
+export const syncProfiles = (account: string) =>
+  withToken(account, token => invoke<boolean>('profiles_sync', { token, account }))
+
+/** The account's other profiles' reading of one book, asked of Drive now
+ * (that book's state files only). */
+export const fetchOthersReading = (account: string, bookId: string) =>
+  withToken(account, token => invoke<OtherReading[]>('profiles_book_reading_fetch', { token, bookId }))
+
+/** The ranking after reading the other profiles' totals from Drive (their
+ * "stats" files only, and only the ones that changed). */
+export const fetchRanking = (account: string) =>
+  withToken(account, token => invoke<RankedProfile[]>('profiles_ranking_fetch', { token }))
+
 export const trashOnDrive = (account: string) =>
+
+
+
   withToken(account, token => invoke<void>('drive_trash_pending', { token, account }))
 
 export function downloadBook(account: string, id: string, onProgress: (fraction: number) => void) {

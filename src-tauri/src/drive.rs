@@ -123,7 +123,7 @@ pub(crate) struct Created {
     id: String,
     /// The content's checksum (see RemoteFile).
     #[serde(default, rename = "md5Checksum")]
-    version: Option<String>,
+    pub(crate) version: Option<String>,
 }
 
 /// Details of a book as stored in its JSON file on Drive.
@@ -494,6 +494,9 @@ pub struct SyncReport {
     colors: bool,
     /// Collections came from another device.
     collections: bool,
+    /// The profile in use was deleted on another device.
+    #[serde(rename = "profileGone")]
+    profile_gone: bool,
     removed: usize,
     pub(crate) failed: Vec<String>,
 }
@@ -505,9 +508,14 @@ type Hidden = HashMap<String, (String, Option<String>)>;
 /// The kinds of hidden file each book has.
 pub(crate) const BOOK_FILES: [&str; 4] = ["details", "state", "items", "sessions"];
 
-fn hidden_name(file: &RemoteFile) -> Option<(String, Option<String>)> {
+/// A hidden file of the profile in use (`mark`: its id, None for the
+/// legacy profile, whose files have no mark), by its name.
+fn hidden_name(file: &RemoteFile, mark: Option<&str>) -> Option<(String, Option<String>)> {
+    if file.properties.get("profile").map(String::as_str) != mark {
+        return None;
+    }
     let kind = file.properties.get("codice")?;
-    if kind == "colors" || kind == "collections" {
+    if kind == "colors" || kind == "collections" || kind == "stats" {
         return Some((kind.clone(), None));
     }
     if !BOOK_FILES.contains(&kind.as_str()) {
@@ -553,6 +561,10 @@ fn put(client: &Client, library: &Library, account: &str, hidden: &mut Hidden, n
             if let Some(sha) = sha {
                 properties["sha"] = sha.into();
             }
+            // The profile the file belongs to (none: the legacy profile).
+            if let Some(mark) = library.profiles()?.drive_mark() {
+                properties["profile"] = mark.into();
+            }
             let metadata = serde_json::json!({ "name": format!("{name}.json"), "parents": [HIDDEN], "mimeType": "application/json", "appProperties": properties });
             let created = client.upload(metadata, "application/json", bytes.as_slice(), bytes.len() as u64)?;
             (created.id, created.version)
@@ -565,7 +577,7 @@ fn put(client: &Client, library: &Library, account: &str, hidden: &mut Hidden, n
 
 /// Runs `work` on each item, up to six at a time (each one waits mostly on
 /// Drive), and returns the results in the items' order.
-fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::with_capacity(items.len()));
     std::thread::scope(|scope| {
@@ -617,6 +629,20 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
         Err(error) if error.starts_with(AUTH) => return Err(error),
         Err(_) => false,
     };
+    // The list of profiles, when it changed here or on another device.
+    if crate::profiles::due(library, account)? {
+        match crate::profiles::sync(&client, library, account) {
+            Ok(true) => {
+                report.profile_gone = true;
+                return Ok(report);
+            }
+            Ok(false) => {}
+            Err(error) if error.starts_with(AUTH) => return Err(error),
+            Err(error) => report.failed.push(format!("Perfis: {error}")),
+        }
+    }
+    // Only the profile in use syncs, and only its own hidden files.
+    let mark = library.profiles()?.drive_mark();
     let (stale, due) = feed::stale(library, account)?;
     let leftovers: bool = library
         .db()?
@@ -625,6 +651,15 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
         != 0;
     if fresh && stale == 0 && !due && !leftovers && !pending(library)? {
         return Ok(report);
+    }
+    // Nothing new on Drive, something to send: only that, with no listing.
+    if fresh && stale == 0 && !due && !leftovers {
+        match push_only(&client, library, account) {
+            Ok(Some(pushed)) if pushed.failed.is_empty() => return Ok(pushed),
+            Err(error) if error.starts_with(AUTH) => return Err(error),
+            // Not enough, or something failed: the full sync below.
+            _ => {}
+        }
     }
     let folder = folder_known(&client, library, account, fresh)?;
     trash_pending(&client, library, account)?;
@@ -661,8 +696,19 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
     }
     let mut hidden: Hidden = HashMap::new();
     let mut hidden_books: Vec<(String, String)> = Vec::new();
+    // Details of books other profiles keep: a book another profile put on
+    // Drive comes to this one with them, and this profile then keeps its own.
+    let mut others: HashMap<String, String> = HashMap::new();
     for file in hidden_files {
-        if let Some((name, sha)) = hidden_name(&file) {
+        if file.properties.get("codice").is_some_and(|kind| kind == "details") {
+            if let Some(sha) = file.properties.get("sha").filter(|sha| valid_id(sha).is_ok()) {
+                // The legacy profile's (no mark) are the oldest and preferred.
+                if file.properties.get("profile").is_none() || !others.contains_key(sha) {
+                    others.insert(sha.clone(), file.id.clone());
+                }
+            }
+        }
+        if let Some((name, sha)) = hidden_name(&file, mark.as_deref()) {
             if let Some(sha) = sha {
                 hidden_books.push((sha, file.id.clone()));
             }
@@ -720,7 +766,11 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
             continue;
         }
         let name = format!("{sha}.details");
-        let source = hidden.get(&name).map(|(id, version)| (id.clone(), version.clone(), true)).or_else(|| old_data.get(sha).map(|id| (id.clone(), None, false)));
+        let source = hidden
+            .get(&name)
+            .map(|(id, version)| (id.clone(), version.clone(), true))
+            .or_else(|| old_data.get(sha).map(|id| (id.clone(), None, false)))
+            .or_else(|| others.get(sha).map(|id| (id.clone(), None, false)));
         if let Some((meta_id, version, is_hidden)) = source {
             new_books.push((sha, drive_id, name, meta_id, version, is_hidden));
         }
@@ -779,6 +829,8 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
     note(&mut report, "Cores", result)?;
     let result = sync_collections(&client, library, account, &mut hidden, &mut report);
     note(&mut report, "Coleções", result)?;
+    let result = send_stats(&client, library, account, &mut hidden);
+    note(&mut report, "Tempo de leitura", result)?;
     // Files of books no longer on Drive.
     for (sha, id) in hidden_books {
         if !remote_books.contains_key(&sha) && !uploaded.contains(&sha) {
@@ -804,7 +856,69 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
     Ok(report)
 }
 
+/// When the feed says Drive has nothing new for this profile, each of its
+/// hidden files there is the version this device last sent or read
+/// (drive_files): what changed here goes straight to them, with no listing.
+/// The same steps as the full sync run, so with the versions known they only
+/// send. None when that is not enough: a book still to upload, or a device
+/// that never ran a full sync.
+fn push_only(client: &Client, library: &Library, account: &str) -> Result<Option<SyncReport>> {
+    let books = local_books(library)?;
+    let linked = |book: &LocalBook| book.account.as_deref() == Some(account) && book.drive_id.is_some();
+    if books.iter().any(|book| !linked(book) && library.book_path(&book.id).is_file()) {
+        return Ok(None);
+    }
+    let mut hidden: Hidden = HashMap::new();
+    let dirty: HashSet<String> = {
+        let db = library.db()?;
+        let mut query = db.prepare("SELECT name, file_id, version FROM drive_files WHERE account=?1").map_err(|e| e.to_string())?;
+        let rows = query
+            .query_map([account], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))))
+            .map_err(|e| e.to_string())?;
+        hidden.extend(rows.flatten());
+        let mut query = db
+            .prepare(
+                "SELECT id FROM books WHERE drive_meta_dirty=1 OR items_dirty=1 OR sessions_dirty=1
+                 UNION SELECT book_id FROM book_state WHERE dirty=1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = query.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
+        rows.flatten().collect()
+    };
+    if hidden.is_empty() {
+        return Ok(None);
+    }
+    trash_pending(client, library, account)?;
+    let mut report = SyncReport::default();
+    let books: Vec<LocalBook> = books.into_iter().filter(|book| linked(book) && dirty.contains(&book.id)).collect();
+    let done = in_parallel(&books, |book| {
+        let mut files: Hidden = BOOK_FILES
+            .iter()
+            .filter_map(|kind| {
+                let name = format!("{}.{kind}", book.id);
+                hidden.get(&name).map(|file| (name, file.clone()))
+            })
+            .collect();
+        let mut part = SyncReport::default();
+        let result = sync_book(client, library, account, &mut files, book, &mut part);
+        (result, part, files)
+    });
+    for (book, (result, part, files)) in books.iter().zip(done) {
+        report.failed.extend(part.failed);
+        hidden.extend(files);
+        note(&mut report, &book.title, result)?;
+    }
+    let result = sync_colors(client, library, account, &mut hidden, &mut report);
+    note(&mut report, "Cores", result)?;
+    let result = sync_collections(client, library, account, &mut hidden, &mut report);
+    note(&mut report, "Coleções", result)?;
+    let result = send_stats(client, library, account, &mut hidden);
+    note(&mut report, "Tempo de leitura", result)?;
+    Ok(Some(report))
+}
+
 /// The details, reading state, quotes and bookmarks of one book on Drive.
+
 fn sync_book(client: &Client, library: &Library, account: &str, hidden: &mut Hidden, book: &LocalBook, report: &mut SyncReport) -> Result<()> {
     // Details: an edit here wins; otherwise a change from another device comes here.
     let name = format!("{}.details", book.id);
@@ -911,7 +1025,30 @@ fn sync_book(client: &Client, library: &Library, account: &str, hidden: &mut Hid
     Ok(())
 }
 
+/// This profile's whole reading time, for the other profiles' ranking (the
+/// hidden file "stats"): sent when it changed. Nothing here reads theirs.
+fn send_stats(client: &Client, library: &Library, account: &str, hidden: &mut Hidden) -> Result<()> {
+    let (seconds, last_at) = crate::reading_sessions::reading_total(&*library.db()?).map_err(|e| e.to_string())?;
+    let stats = crate::reading_sessions::StatsData { version: 1, seconds, last_at };
+    let body = serde_json::to_string(&stats).map_err(|e| e.to_string())?;
+    let sent: Option<String> = library
+        .db()?
+        .query_row("SELECT body FROM stats_sent WHERE account=?1", [account], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if hidden.contains_key("stats") && sent.as_deref() == Some(body.as_str()) {
+        return Ok(());
+    }
+    put(client, library, account, hidden, "stats", &stats)?;
+    library
+        .db()?
+        .execute("INSERT INTO stats_sent(account,body) VALUES(?1,?2) ON CONFLICT(account) DO UPDATE SET body=excluded.body", params![account, body])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// The page colors: the newest change wins.
+
 fn sync_colors(client: &Client, library: &Library, account: &str, hidden: &mut Hidden, report: &mut SyncReport) -> Result<()> {
     let local = data::local_colors(library)?;
     // Colors chosen before they went to Drive count as old (time 0): sent
@@ -1084,8 +1221,20 @@ fn download(library: &Library, token: &str, id: &str, progress: &Channel<f64>) -
         return Err("O arquivo do Google Drive não corresponde a este livro.".into());
     }
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
-    let target = library.book_path_as(id, crate::library::is_pdf_file(temp.path()));
+    let pdf = crate::library::is_pdf_file(temp.path());
+    let target = library.book_path_as(id, pdf);
     temp.persist(&target).map_err(|e| e.to_string())?;
+    // The other profiles of the device list it too, with these details.
+    let details = library
+        .db()?
+        .query_row("SELECT title,author,publisher,language,description,cover FROM books WHERE id=?1", [id], |r| {
+            Ok(crate::library::Metadata { title: r.get(0)?, author: r.get(1)?, publisher: r.get(2)?, language: r.get(3)?, description: r.get(4)?, cover: r.get(5)? })
+        })
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some(details) = details {
+        library.write_sidecar(id, &details, if pdf { "pdf" } else { "epub" })?;
+    }
     Ok(())
 }
 
@@ -1095,17 +1244,27 @@ async fn blocking<T: Send + 'static>(run: impl FnOnce() -> Result<T> + Send + 's
 
 #[tauri::command]
 pub fn cloud_account(library: State<Library>) -> Result<Option<String>> {
-    library
-        .db()?
-        .query_row("SELECT account FROM cloud WHERE singleton=1", [], |r| r.get(0))
-        .optional()
-        .map_err(|e| e.to_string())
+    // The device's account, also before a profile opens.
+    Ok(library.profiles()?.account.clone())
 }
+
 
 /// Connects an account, or disconnects with `None`. Previews of the previous
 /// account stay saved, hidden, until it connects again.
 #[tauri::command]
 pub fn cloud_set_account(library: State<Library>, account: Option<String>) -> Result<()> {
+    if let Some(account) = &account {
+        check_account(account)?;
+    }
+    // The account is the device's: every profile opened here uses it.
+    {
+        let mut store = library.profiles()?;
+        store.account = account.clone();
+        store.save(&library.root)?;
+    }
+    if !library.connected() {
+        return Ok(());
+    }
     let db = library.db()?;
     match account {
         Some(account) => {

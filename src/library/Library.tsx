@@ -1,3 +1,4 @@
+import { profileStorage } from "./profileStorage";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { Book } from "./catalog";
 import { Choice, Picker } from "../Choice";
@@ -15,6 +16,7 @@ import { GoalCard, ReadingTime } from "./ReadingTime";
 import { builtinFonts, deleteFont, importFont, pickFontFile, useUserFonts } from "../reader/fonts";
 import { loadLibrary, updateBookDetails, updateLibrary, type BookDetails, type ReadingStatus, type ViewOptions } from "./libraryState";
 import { Icon } from "./Icon";
+import { ProfileAvatar } from "./ProfilePicker";
 import { PullToRefresh } from "./PullToRefresh";
 import { bookFilesAvailable, collectionRequests, refreshWidgets, shareBooks, sendAppToBackground, widgetsAvailable } from "./android";
 import { checkForUpdate, installUpdate, UpdateDialog, updatesAvailable, updateSummary, useAppUpdate, useInstalledVersion } from "./UpdateDialog";
@@ -27,13 +29,13 @@ const separateKey = "codice.separateRemote";
 // opens and closes; closed until opened, and then as it was left.
 const highlightsKey = "codice.collectionHighlights";
 function highlightsOpen() {
-  try { return localStorage.getItem(highlightsKey) === "open"; } catch { return false; }
+  try { return profileStorage.getItem(highlightsKey) === "open"; } catch { return false; }
 }
 function separateRemote() {
-  try { return localStorage.getItem(separateKey) !== "off"; } catch { return true; }
+  try { return profileStorage.getItem(separateKey) !== "off"; } catch { return true; }
 }
 function setSeparateRemote(on: boolean) {
-  try { localStorage.setItem(separateKey, on ? "on" : "off"); } catch { /* the default stays */ }
+  try { profileStorage.setItem(separateKey, on ? "on" : "off"); } catch { /* the default stays */ }
 }
 
 const AppearancePresets = lazy(() => import("../reader/AppearancePresets").then(module => ({ default: module.AppearancePresets })));
@@ -81,6 +83,10 @@ interface Props {
   handlesBack?: boolean;
   /** A short message at the bottom of the screen. */
   onNotice: (text: string) => void;
+  /** The profile in use, and going back to the list of profiles. */
+  profileName: string;
+  profileIcon?: string | null;
+  onSwitchProfile: () => Promise<void>;
   /** The connected Google account, whose Drive keeps the books. */
   account: string | null;
   /** Google sign-in works on this device (Android). */
@@ -94,7 +100,7 @@ interface Props {
 }
 
 export default function Library({ books, importing, opening, status, onImport, onOpen, onEdit, onDelete, onRemoveDownload, onReturnToReader, readerPage, onNotice, handlesBack,
-  account, accountAvailable, syncing, onSync, onConnect, onDisconnect, downloads }: Props) {
+  account, accountAvailable, syncing, onSync, onConnect, onDisconnect, downloads, profileName, profileIcon, onSwitchProfile }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const importMenu = useRef<HTMLDivElement>(null);
@@ -121,7 +127,7 @@ export default function Library({ books, importing, opening, status, onImport, o
   const [highlights, setHighlights] = useState(highlightsOpen);
   function toggleHighlights() {
     setHighlights(!highlights);
-    try { localStorage.setItem(highlightsKey, highlights ? "closed" : "open"); } catch { /* stays for this session */ }
+    try { profileStorage.setItem(highlightsKey, highlights ? "closed" : "open"); } catch { /* stays for this session */ }
   }
   const { update } = useAppUpdate();
   const installedVersion = useInstalledVersion();
@@ -392,8 +398,13 @@ export default function Library({ books, importing, opening, status, onImport, o
       {picked ? <header className="topbar selection-bar">
         <button className="icon-button" aria-label="Cancelar seleção" onClick={() => setPicked(null)}><Icon name="close"/></button>
         <h1>{picked.size === 1 ? "1 selecionado" : picked.size + " selecionados"}</h1>
-        {bookFilesAvailable() && <button className="icon-button top-actions" aria-label="Compartilhar" onClick={() => void shareChosen()}><Icon name="share"/></button>}
-        {removable.length > 0 && <button className={"icon-button" + (bookFilesAvailable() ? "" : " top-actions")} aria-label="Remover download"
+        {/* Every book on screen (this section, filter and search), or none again. */}
+        {filtered.length > 0 && (filtered.every(book => picked.has(book.id))
+          ? <button className="icon-button top-actions" aria-label="Desmarcar todos" onClick={() => setPicked(null)}><Icon name="selectNone"/></button>
+          : <button className="icon-button top-actions" aria-label="Selecionar todos" onClick={() => setPicked(new Set([...picked, ...filtered.map(book => book.id)]))}><Icon name="selectAll"/></button>)}
+        {bookFilesAvailable() && <button className={"icon-button" + (filtered.length > 0 ? "" : " top-actions")} aria-label="Compartilhar" onClick={() => void shareChosen()}><Icon name="share"/></button>}
+        {removable.length > 0 && <button className={"icon-button" + (bookFilesAvailable() || filtered.length > 0 ? "" : " top-actions")} aria-label="Remover download"
+
           onClick={() => setRemoving("ask")}><Icon name="cloudOff"/></button>}
       </header> :
       <header className="topbar">
@@ -435,6 +446,12 @@ export default function Library({ books, importing, opening, status, onImport, o
       <dialog ref={drawer} className="library-drawer" aria-label="Seções da biblioteca"
         onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
         <nav aria-label="Seções">
+          <button className="drawer-profile" disabled={accountBusy} aria-label={`Perfil ${profileName}: trocar, renomear ou excluir`}
+            onClick={() => { drawer.current?.close(); void accountTask(onSwitchProfile); }}>
+            <ProfileAvatar name={profileName} icon={profileIcon}/>
+
+            <span className="drawer-profile-name">{profileName}<small>Trocar de perfil</small></span>
+          </button>
           {sections.map(([name, icon]) => <button key={name} aria-current={section === name ? "page" : undefined}
             data-end={name === "Tempo de leitura" || undefined} onClick={() => navigate(name)}><Icon name={icon}/>{name}</button>)}
         </nav>
@@ -500,7 +517,9 @@ export default function Library({ books, importing, opening, status, onImport, o
             {fontNotice && <p className="settings-notice" role="status">{fontNotice}</p>}
           </section>
         </div> : showingSettings ? <div className="settings">
+
           <section aria-labelledby="library-settings-account">
+
             <h2 id="library-settings-account">Conta</h2>
             <div className="settings-card">
               <button className="settings-link" onClick={() => showAccountSettings(true)}>

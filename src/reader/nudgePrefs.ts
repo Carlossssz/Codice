@@ -1,3 +1,4 @@
+import { profileStorage } from '../library/profileStorage'
 import { useEffect, useState } from 'react'
 
 /** The attention reminder (Configurações › Leitura › Lembrete de atenção):
@@ -24,7 +25,7 @@ export const nudgeColors = [
 
 export function focusNudge(): FocusNudge {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? 'null') as Partial<FocusNudge> | null
+    const saved = JSON.parse(profileStorage.getItem(key) ?? 'null') as Partial<FocusNudge> | null
     if (!saved) return nudgeDefaults
     return {
       on: saved.on === true,
@@ -36,7 +37,7 @@ export function focusNudge(): FocusNudge {
 }
 
 export function setFocusNudge(next: FocusNudge) {
-  try { localStorage.setItem(key, JSON.stringify(next)) } catch { /* the default stays */ }
+  try { profileStorage.setItem(key, JSON.stringify(next)) } catch { /* the default stays */ }
   window.dispatchEvent(new Event(changed))
 }
 

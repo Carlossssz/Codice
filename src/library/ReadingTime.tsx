@@ -5,6 +5,10 @@ import { GoalPicker } from "./GoalPicker";
 import { changeGoal, resetGoals, currentGoal, dayOf, daysText, goalSummary, weeksText, streakText, useGoalHistory, weekday,
   type GoalCount } from "./readingGoal";
 import { refreshWidgets } from "./android";
+import { isTauri } from "@tauri-apps/api/core";
+import { profilesRanking, type RankedProfile } from "./profiles";
+import { cloudAccount, fetchRanking } from "./cloud";
+import { ProfileAvatar } from "./ProfilePicker";
 
 /** "20 min", "1 h", "1 h 30 min": a goal in minutes. */
 const goalText = (minutes: number) => duration(minutes * 60);
@@ -55,6 +59,21 @@ export function ReadingTime() {
     let active = true;
     const load = () => loadSessions().then(found => { if (active) { setSessions(found); setNow(Date.now()); } }, () => undefined);
     load();
+    window.addEventListener(SESSIONS_RESET, load);
+    return () => { active = false; window.removeEventListener(SESSIONS_RESET, load); };
+  }, []);
+  // The ranking: what was last seen here at once, then, online, the other
+  // profiles' totals from Drive (only now, only the ones that changed).
+  const [ranking, setRanking] = useState<RankedProfile[]>([]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    const show = (found: RankedProfile[]) => { if (active) setRanking(found); };
+    const load = () => profilesRanking().then(show, () => undefined);
+    load();
+    if (navigator.onLine) {
+      void cloudAccount().then(account => account ? fetchRanking(account).then(show) : undefined).catch(() => undefined);
+    }
     window.addEventListener(SESSIONS_RESET, load);
     return () => { active = false; window.removeEventListener(SESSIONS_RESET, load); };
   }, []);
@@ -148,7 +167,21 @@ export function ReadingTime() {
       <p className="settings-notice">Uma semana vencida são 7 dias seguidos com a meta cumprida.</p>
     </section>
 
+    {ranking.length > 1 && <section aria-labelledby="reading-time-ranking">
+      <h2 id="reading-time-ranking">Ranking de leitura</h2>
+      <ol className="settings-card reading-ranking">
+        {ranking.map((profile, index) => <li key={profile.id} data-current={profile.current || undefined}>
+          <span className="reading-ranking-place">{index + 1}º</span>
+          <ProfileAvatar name={profile.name} icon={profile.icon}/>
+          <span className="reading-ranking-name"><span>{profile.name}</span>{profile.current && <small>Você</small>}</span>
+          <strong>{totalText(profile.seconds)}</strong>
+        </li>)}
+      </ol>
+      <p className="settings-notice">Tempo total de leitura de cada perfil da conta, desde a primeira leitura.</p>
+    </section>}
+
     <section aria-labelledby="reading-time-goal">
+
       <h2 id="reading-time-goal">Meta diária</h2>
       <div className="settings-card">
         <button type="button" className="settings-link reading-goal-button" onClick={() => setPicking(true)}>

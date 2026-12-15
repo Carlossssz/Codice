@@ -5,6 +5,10 @@ import { createCollection, NameDialog, setMembership, type Collection } from "./
 import type { ReadingStatus } from "./libraryState";
 import { bookFile, bookFilesAvailable } from "./android";
 import { bookStats, dayText, duration, finishText, loadSessions, RHYTHM_DAYS, type BookSession } from "./readingStats";
+import { isTauri } from "@tauri-apps/api/core";
+import { othersReading, type OtherReading } from "./profiles";
+import { cloudAccount, fetchOthersReading } from "./cloud";
+import { ProfileAvatar } from "./ProfilePicker";
 
 const statuses: { value: ReadingStatus; label: string }[] = [
   { value: "Para ler", label: "Para ler" }, { value: "Em leitura", label: "Lendo" }, { value: "Lidos", label: "Lido" },
@@ -59,6 +63,21 @@ export function BookPage({ book, favorite, status, progress, collections, refres
     return () => { active = false; };
   }, [book.id]);
   const stats = useMemo(() => bookStats(sessions, book.id, progress, read), [sessions, book.id, progress, read]);
+  // The other profiles' reading of this book: what was last seen here at
+  // once, then, online, what Drive has now (this book only, only now).
+  const [others, setOthers] = useState<OtherReading[]>([]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    const show = (found: OtherReading[]) => { if (active) setOthers(found); };
+    othersReading(book.id).then(show, () => undefined);
+    if (navigator.onLine) {
+      void cloudAccount().then(account => account ? fetchOthersReading(account, book.id).then(show) : undefined)
+        .catch(() => undefined);
+    }
+    return () => { active = false; };
+  }, [book.id]);
+
 
   async function toggle(collection: Collection) {
     setError("");
@@ -106,7 +125,28 @@ export function BookPage({ book, favorite, status, progress, collections, refres
         </div>
       </section>
 
+      {others.length > 0 && <section className="book-page-section" aria-labelledby="book-page-others">
+        <h3 id="book-page-others">Outros perfis</h3>
+        <ul className="book-page-others">
+          {others.map(other => {
+            const finished = other.status === "Lidos";
+            const percent = finished ? 100 : other.progress ?? 0;
+            return <li key={other.id}>
+              <ProfileAvatar name={other.name} icon={other.icon}/>
+              <span className="book-page-other-name"><span>{other.name}</span>
+                {other.seconds > 0 && <small>{duration(other.seconds)} de leitura</small>}</span>
+
+              {finished ? <span className="book-page-other-done"><Icon name="check"/>Lido</span> : <>
+                <progress value={percent} max={100} aria-label={`Progresso de ${other.name}`}/>
+                <span className="book-page-other-percent">{percent}%</span>
+              </>}
+            </li>;
+          })}
+        </ul>
+      </section>}
+
       {stats && <section className="book-page-section" aria-labelledby="book-page-stats">
+
         <h3 id="book-page-stats">Sua leitura</h3>
         <div className="book-page-stats">
           {([
@@ -186,7 +226,7 @@ export function BookPage({ book, favorite, status, progress, collections, refres
       <div className="sheet-content">
         <header className="sheet-header"><h2>{confirm === "delete" ? "Excluir livro?" : "Remover download?"}</h2></header>
         <p className="sheet-text">{confirm === "delete"
-          ? `“${book.title}” será removido da biblioteca junto com o progresso, marcadores e citações${book.onDrive ? ", e o arquivo vai para a lixeira do Google Drive" : ""}.`
+          ? `“${book.title}” será removido da biblioteca de todos os perfis, junto com o progresso, marcadores e citações deste perfil${book.onDrive ? ", e o arquivo vai para a lixeira do Google Drive" : ""}.`
           : `O arquivo de “${book.title}” sai deste aparelho e continua no Google Drive. O progresso, os marcadores e as citações ficam salvos; para ler de novo, toque no livro para baixá-lo.`}</p>
         {error && <p role="alert">{error}</p>}
         <div className="collection-buttons">

@@ -171,3 +171,36 @@ pub fn sessions_sent(library: &Library, sent: &SessionsData) -> Result<()> {
     }
     Ok(())
 }
+
+/// A database's whole reading time, in seconds (books deleted from the
+/// library included), and when it last changed: the end of its last session,
+/// or the reset, in ms.
+pub(crate) fn reading_total(db: &rusqlite::Connection) -> rusqlite::Result<(i64, i64)> {
+    db.query_row(
+        "SELECT COALESCE((SELECT SUM(seconds) FROM reading_sessions),0)
+              + COALESCE((SELECT SUM(seconds) FROM archived_sessions a WHERE NOT EXISTS(SELECT 1 FROM reading_sessions r WHERE r.id=a.id)),0),
+                MAX(COALESCE((SELECT MAX(ended_at) FROM reading_sessions),0), COALESCE((SELECT MAX(ended_at) FROM archived_sessions),0),
+                    COALESCE((SELECT at FROM reading_reset WHERE id=1),0))",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+}
+
+/// A database's reading time in one book, and the end of its last session.
+pub(crate) fn book_time(db: &rusqlite::Connection, book_id: &str) -> rusqlite::Result<(i64, i64)> {
+    db.query_row(
+        "SELECT COALESCE(SUM(seconds),0), COALESCE(MAX(ended_at),0) FROM reading_sessions WHERE book_id=?1",
+        [book_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+}
+
+/// The total a profile shares with the account's other profiles (its
+/// hidden "stats" file), for the ranking.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StatsData {
+    pub version: u32,
+    pub seconds: i64,
+    #[serde(rename = "lastAt")]
+    pub last_at: i64,
+}

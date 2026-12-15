@@ -1,3 +1,4 @@
+import { profileStorage } from '../library/profileStorage'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { duration, loadSessions, type BookSession } from '../library/readingStats'
 import { dayOf, goalOn, goalSummary, streakText, useGoalHistory } from '../library/readingGoal'
@@ -23,7 +24,7 @@ const timerChanged = 'codice-goal-timer'
 /** Whether the reader shows the time left for the goal (Configurações ›
  * Leitura, on by default). Kept on the device. */
 export function goalTimerShown(): boolean {
-  try { return localStorage.getItem(timerKey) !== 'off' } catch { return true }
+  try { return profileStorage.getItem(timerKey) !== 'off' } catch { return true }
 }
 export function useGoalTimerChoice(): [boolean, (on: boolean) => void] {
   const [on, setOn] = useState(goalTimerShown)
@@ -33,7 +34,7 @@ export function useGoalTimerChoice(): [boolean, (on: boolean) => void] {
     return () => window.removeEventListener(timerChanged, update)
   }, [])
   return [on, (next: boolean) => {
-    try { localStorage.setItem(timerKey, next ? 'on' : 'off') } catch { /* the default stays */ }
+    try { profileStorage.setItem(timerKey, next ? 'on' : 'off') } catch { /* the default stays */ }
     window.dispatchEvent(new Event(timerChanged))
   }]
 }

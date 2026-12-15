@@ -1,3 +1,5 @@
+// With its extension: the Node tests load this module as it is.
+import { profileStorage } from './profileStorage.ts'
 import { useEffect, useState } from 'react'
 import type { BookSession } from './readingStats'
 
@@ -22,7 +24,7 @@ const valid = (minutes: unknown): minutes is number =>
 /** The goals chosen on this device, oldest first. */
 export function goalHistory(): GoalPeriod[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? 'null')
+    const saved = JSON.parse(profileStorage.getItem(key) ?? 'null')
     if (Array.isArray(saved)) {
       const periods = saved.filter(item => valid(item?.minutes) && Number.isFinite(item?.since)) as GoalPeriod[]
       if (periods.length) return periods.sort((a, b) => a.since - b.since).map((item, index) => index ? item : { ...item, since: 0 })
@@ -47,13 +49,13 @@ export function changeGoal(minutes: number, now = Date.now()) {
   } else {
     history.push({ minutes, since: today })
   }
-  try { localStorage.setItem(key, JSON.stringify(history)) } catch { /* unavailable storage keeps the default */ }
+  try { profileStorage.setItem(key, JSON.stringify(history)) } catch { /* unavailable storage keeps the default */ }
   window.dispatchEvent(new Event(changed))
 }
 
 /** Back to the default goal, with no history (Zerar tempo de leitura). */
 export function resetGoals() {
-  try { localStorage.removeItem(key) } catch { /* nothing kept */ }
+  try { profileStorage.removeItem(key) } catch { /* nothing kept */ }
   window.dispatchEvent(new Event(changed))
 }
 

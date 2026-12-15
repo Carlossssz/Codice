@@ -1,3 +1,4 @@
+import { profileStorage } from './profileStorage'
 import { invoke, isTauri } from '@tauri-apps/api/core'
 
 export type ReadingStatus = 'Para ler' | 'Em leitura' | 'Lidos'
@@ -13,18 +14,21 @@ export const isFinished = (book: BookDetails | undefined) => book?.status ? book
 const key = 'folio-library'
 type LocalLibrary = { books?: Record<string, BookDetails>; view?: ViewOptions | { list: boolean; order: string } }
 export function loadLibrary(): LocalLibrary {
-  try { return JSON.parse(localStorage.getItem(key) ?? '{}') ?? {} }
+  try { return JSON.parse(profileStorage.getItem(key) ?? '{}') ?? {} }
   catch { return {} }
 }
 
 export function updateLibrary(update: LocalLibrary) {
   const data = { ...loadLibrary(), ...update }
-  localStorage.setItem(key, JSON.stringify(data))
+  profileStorage.setItem(key, JSON.stringify(data))
 }
 
 export function updateBookDetails(id: string, details: BookDetails) {
   const books = loadLibrary().books ?? {}
+  // The same values again (a percentage reported once more) write nothing.
+  if (books[id] && (Object.keys(details) as (keyof BookDetails)[]).every(key => books[id][key] === details[key])) return
   const book = { ...books[id], ...details }
+
   // The date it was finished stays while it stays read (the database keeps
   // the same one, for Drive).
   if (details.status !== undefined || details.progress !== undefined) {

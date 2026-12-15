@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{Read, Write},
+    ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
     time::Duration,
@@ -97,7 +98,7 @@ pub struct Metadata {
     pub cover: Option<String>,
 }
 
-fn valid_id(id: &str) -> Result<()> {
+pub(crate) fn valid_id(id: &str) -> Result<()> {
     if id.len() == 64
         && id
             .bytes()
@@ -128,8 +129,13 @@ fn check_edit(title: &str, author: &str, cover: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// The data of the profile in use: every table lives in its own database
+/// (profiles/<id>/library.sqlite3). The book files are shared by all profiles.
 pub struct Library {
-    db: Mutex<Connection>,
+    db: Mutex<Option<Connection>>,
+    pub(crate) root: PathBuf,
+    /// The profiles of this device (profiles.json, profiles.rs).
+    pub(crate) profiles: Mutex<crate::profiles::Store>,
     books: PathBuf,
     stage: PathBuf,
     /** What the Android widgets show, as plain files (widget_snapshot). */
@@ -190,7 +196,7 @@ fn recover_if_damaged(path: &Path) -> Result<()> {
 
 /** Writes `text` to `path` through a temporary file, so a reader never sees
  * half of it. */
-fn write_whole(path: &Path, text: &[u8]) -> Result<()> {
+pub(crate) fn write_whole(path: &Path, text: &[u8]) -> Result<()> {
     let folder = path.parent().ok_or("caminho sem pasta")?;
     let mut file = NamedTempFile::new_in(folder).map_err(err)?;
     file.write_all(text).map_err(err)?;
@@ -199,6 +205,7 @@ fn write_whole(path: &Path, text: &[u8]) -> Result<()> {
 }
 
 impl Library {
+    /// Opens the shared folders and the profile that was in use, if any.
     pub fn open(root: &Path) -> Result<Self> {
         let books = root.join("books");
         fs::create_dir_all(&books).map_err(err)?;
@@ -218,8 +225,31 @@ impl Library {
                 fs::remove_file(item.path()).map_err(err)?;
             }
         }
-        recover_if_damaged(&root.join("library.sqlite3"))?;
-        let mut db = Connection::open(root.join("library.sqlite3")).map_err(err)?;
+        let store = crate::profiles::Store::load(root)?;
+        let active = store.active.clone();
+        let library = Self {
+            db: Mutex::new(None),
+            root: root.to_path_buf(),
+            profiles: Mutex::new(store),
+            books,
+            stage,
+            widgets: root.join("widgets"),
+        };
+        if let Some(id) = active {
+            // A profile that no longer opens sends the user to the profile list.
+            if let Err(e) = crate::profiles::activate(&library, &id) {
+                eprintln!("Codice: o perfil {id} não abriu: {e}");
+                crate::profiles::leave(&library)?;
+            }
+        }
+        Ok(library)
+    }
+
+    /// Opens a profile's database, with its migrations, and checks what an
+    /// interrupted deletion left in the shared folder.
+    pub(crate) fn connect(path: &Path, books: &Path) -> Result<Connection> {
+        recover_if_damaged(path)?;
+        let mut db = Connection::open(path).map_err(err)?;
         db.busy_timeout(Duration::from_secs(5)).map_err(err)?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;")
             .map_err(err)?;
@@ -251,6 +281,8 @@ impl Library {
             include_str!("../migrations/022_archived_sessions.sql"),
             include_str!("../migrations/023_reading_reset.sql"),
             include_str!("../migrations/024_book_format.sql"),
+            include_str!("../migrations/025_other_profiles.sql"),
+            include_str!("../migrations/026_other_reading_time.sql"),
         ];
         if version as usize > migrations.len() {
             return Err("Esta biblioteca requer uma versão mais recente do leitor.".into());
@@ -304,12 +336,117 @@ impl Library {
             }
             let _ = fs::remove_file(item.path());
         }
-        Ok(Self {
-            db: Mutex::new(db),
-            books,
-            stage,
-            widgets: root.join("widgets"),
-        })
+        Ok(db)
+    }
+
+    /// A library with a profile open, as the tests use it.
+    #[cfg(test)]
+    pub(crate) fn open_test(root: &Path) -> Self {
+        let library = Self::open(root).unwrap();
+        if !library.connected() {
+            let profile = crate::profiles::create(&library, "Teste").unwrap();
+            // The first profile, like the one that keeps the data from
+            // before profiles: its hidden files on Drive have no mark.
+            library.profiles().unwrap().profiles[0].legacy = true;
+            crate::profiles::activate(&library, &profile.id).unwrap();
+
+        }
+        library
+    }
+
+    /// The profiles of this device.
+    pub(crate) fn profiles(&self) -> Result<MutexGuard<'_, crate::profiles::Store>> {
+        self.profiles.lock().map_err(|_| "Os perfis estão indisponíveis.".into())
+    }
+
+    /// Puts a profile's database in use (None closes it).
+    pub(crate) fn set_connection(&self, db: Option<Connection>) -> Result<()> {
+        *self.db.lock().map_err(|_| "O banco de dados está indisponível.")? = db;
+        Ok(())
+    }
+
+    /// Whether a profile's database is in use.
+    pub(crate) fn connected(&self) -> bool {
+        self.db.lock().is_ok_and(|db| db.is_some())
+    }
+
+    /// The shared folder of book files.
+    pub(crate) fn books_dir(&self) -> &Path {
+        &self.books
+    }
+
+    /// The original details of a shared book, kept beside its file
+    /// ("<id>.json"), so that every profile can list it. Each profile then
+    /// keeps its own copy of them, which it can edit.
+    fn sidecar(&self, id: &str) -> PathBuf {
+        self.books.join(format!("{id}.json"))
+    }
+
+    pub(crate) fn write_sidecar(&self, id: &str, m: &Metadata, format: &str) -> Result<()> {
+        let path = self.sidecar(id);
+        if path.is_file() {
+            return Ok(());
+        }
+        let data = serde_json::json!({
+            "title": m.title, "author": m.author, "publisher": m.publisher, "language": m.language,
+            "description": m.description, "cover": m.cover, "format": format,
+        });
+        write_whole(&path, data.to_string().as_bytes())
+    }
+
+    /// Writes the shared details of this profile's books that lack them, and
+    /// adds to this profile the books another profile put in the shared folder.
+    pub(crate) fn share_books(&self) -> Result<()> {
+        let known: Vec<(String, Metadata, String)> = {
+            let db = self.db()?;
+            let mut query = db
+                .prepare("SELECT id,title,author,publisher,language,description,cover,format FROM books")
+                .map_err(err)?;
+            let rows = query
+                .query_map([], |r| {
+                    Ok((r.get(0)?, Metadata {
+                        title: r.get(1)?, author: r.get(2)?, publisher: r.get(3)?, language: r.get(4)?,
+                        description: r.get(5)?, cover: r.get(6)?,
+                    }, r.get(7)?))
+                })
+                .map_err(err)?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?
+        };
+        let ids: std::collections::HashSet<&str> = known.iter().map(|(id, _, _)| id.as_str()).collect();
+        for (id, m, format) in &known {
+            if self.book_path(id).is_file() {
+                self.write_sidecar(id, m, format)?;
+            }
+        }
+        let mut found = Vec::new();
+        for item in fs::read_dir(&self.books).map_err(err)?.flatten() {
+            let name = item.file_name().to_string_lossy().to_string();
+            let Some((id, extension)) = name.split_once('.') else { continue };
+            if valid_id(id).is_err() || !["epub", "pdf"].contains(&extension) || ids.contains(id) {
+                continue;
+            }
+            let Ok(text) = fs::read(self.sidecar(id)) else { continue };
+            let Ok(data) = serde_json::from_slice::<serde_json::Value>(&text) else { continue };
+            found.push((id.to_string(), data, extension.to_string()));
+        }
+        if found.is_empty() {
+            return Ok(());
+        }
+        let mut db = self.db()?;
+        let tx = db.transaction().map_err(err)?;
+        for (id, data, extension) in found {
+            let text = |key: &str, limit: usize| data[key].as_str().unwrap_or("").chars().take(limit).collect::<String>();
+            let title = text("title", 4096);
+            let cover = data["cover"].as_str().filter(|cover| check_edit("x", "", Some(cover)).is_ok());
+            tx.execute(
+                "INSERT OR IGNORE INTO books(id,title,author,publisher,language,description,cover,activity_order,format)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,(SELECT COALESCE(MAX(activity_order),0)+1 FROM books),?8)",
+                params![id, if title.trim().is_empty() { "Sem título".to_string() } else { title }, text("author", 4096),
+                    text("publisher", 4096), text("language", 256), text("description", 65536), cover, extension],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)
     }
     /** Copies what the Android widgets need (books in the library's order,
      * with progress, and their covers) into plain files. The widgets must not
@@ -410,10 +547,13 @@ impl Library {
         let data = serde_json::json!({ "goal": reading["goal"], "days": reading["days"] });
         write_whole(&self.widgets.join("reading.json"), data.to_string().as_bytes())
     }
-    pub(crate) fn db(&self) -> Result<MutexGuard<'_, Connection>> {
-        self.db
-            .lock()
-            .map_err(|_| "O banco de dados está indisponível.".into())
+    /// The database of the profile in use.
+    pub(crate) fn db(&self) -> Result<Db<'_>> {
+        let guard = self.db.lock().map_err(|_| "O banco de dados está indisponível.")?;
+        if guard.is_none() {
+            return Err("Escolha um perfil.".into());
+        }
+        Ok(Db(guard))
     }
     /// Path of a book's private copy, for the reading engine.
     pub(crate) fn book_file(&self, id: &str) -> Result<PathBuf> {
@@ -531,6 +671,9 @@ impl Library {
             .map_err(err)?;
         }
         tx.commit().map_err(err)?;
+        drop(db);
+        // Every profile lists the book, with these details.
+        self.write_sidecar(&id, &m, format)?;
         Ok(id)
     }
     /// Removes a book from the library. With `trash`, its files in Google
@@ -583,6 +726,8 @@ impl Library {
         if staged {
             let _ = fs::remove_file(removed);
         }
+        // The file was shared: the book leaves every profile.
+        let _ = fs::remove_file(self.sidecar(id));
         Ok(())
     }
     pub fn list(&self) -> Result<Vec<Book>> {
@@ -657,7 +802,19 @@ impl Library {
     pub fn save_position(&self, id: &str, cfi: &str) -> Result<()> {
         check_cfi(cfi)?;
         let db = self.db()?;
-        db.execute("INSERT INTO positions(book_id,cfi) VALUES(?1,?2) ON CONFLICT(book_id) DO UPDATE SET cfi=excluded.cfi, updated_at=unixepoch()",params![id,cfi]).map_err(err)?;
+        // The same position again (a book opened where it was) changes
+        // nothing: marking it newer would let it win over a newer one from
+        // another device that has not arrived yet.
+        let changed = db
+            .execute(
+                "INSERT INTO positions(book_id,cfi) VALUES(?1,?2) ON CONFLICT(book_id) DO UPDATE SET cfi=excluded.cfi, updated_at=unixepoch()
+                 WHERE positions.cfi IS NOT excluded.cfi",
+                params![id, cfi],
+            )
+            .map_err(err)?;
+        if changed == 0 {
+            return Ok(());
+        }
         db.execute(
             "INSERT INTO book_state(book_id,updated_at,dirty) VALUES(?1,?2,1) ON CONFLICT(book_id) DO UPDATE SET updated_at=excluded.updated_at, dirty=1",
             params![id, now_ms()],
@@ -669,14 +826,20 @@ impl Library {
     pub fn set_state(&self, id: &str, status: Option<&str>, progress: Option<i64>) -> Result<()> {
         check_state(status, progress)?;
         let db = self.db()?;
-        let (old_status, old_progress, old_finished) = db
+        let (old_status, old_progress, old_finished, known) = db
             .query_row("SELECT status,progress,finished_at FROM book_state WHERE book_id=?1", [id], |r| {
                 Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?))
             })
             .optional()
             .map_err(err)?
-            .unwrap_or((None, None, None));
+            .map(|(status, progress, finished)| (status, progress, finished, true))
+            .unwrap_or((None, None, None, false));
+        // Nothing new: it stays as it was, not marked newer (see save_position).
+        if known && status.is_none_or(|s| old_status.as_deref() == Some(s)) && progress.is_none_or(|p| old_progress == Some(p)) {
+            return Ok(());
+        }
         let now = now_ms();
+
         // The date it was finished stays while it stays read.
         let finished_at = if is_finished(status.or(old_status.as_deref()), progress.or(old_progress)) {
             Some(old_finished.filter(|_| is_finished(old_status.as_deref(), old_progress)).unwrap_or(now))
@@ -749,7 +912,23 @@ impl Library {
     }
 }
 
-/// A PDF starts with "%PDF-" (some put a few bytes before it).
+/// The open database of the profile in use.
+pub(crate) struct Db<'a>(MutexGuard<'a, Option<Connection>>);
+
+impl Deref for Db<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        self.0.as_ref().expect("a profile is open")
+    }
+}
+
+impl DerefMut for Db<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.0.as_mut().expect("a profile is open")
+    }
+}
+
+/// A PDF starts with "%PDF-"(some put a few bytes before it).
 pub(crate) fn is_pdf_bytes(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-")
 }
