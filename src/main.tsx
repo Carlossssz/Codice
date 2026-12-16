@@ -21,7 +21,7 @@ import {
   savePosition,
   type Book,
 } from "./library/catalog";
-import { cloudAccount, downloadBook, drivePending, removeDownload, setCloudAccount, syncDrive, syncProfiles, trashOnDrive } from "./library/cloud";
+import { cloudAccount, downloadBook, drivePending, exportToDrive, removeDownload, setAutoExport, setCloudAccount, syncDrive, syncProfiles, trashOnDrive } from "./library/cloud";
 import {
   forgetOtherProfiles, leaveProfile, profileState, setProfileScope, type Profile, type ProfileState,
 } from "./library/profiles";
@@ -476,6 +476,17 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
           onRemoveDownload={async book => {
             await removeDownload(book.id);
             await refresh();
+          }}
+          onExport={async ids => {
+            const marked = await exportToDrive(ids);
+            await refresh();
+            if (marked) void sync();
+            return marked;
+          }}
+          onAutoExport={async on => {
+            await setAutoExport(on);
+            await refresh();
+            if (on) void sync();
           }}
           account={account}
           accountAvailable={googleAvailable()}

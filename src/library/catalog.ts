@@ -8,6 +8,8 @@ export interface Book extends Metadata {
   downloaded: boolean;
   /** Saved in the connected Google Drive account. */
   onDrive: boolean;
+  /** Asked to go to Google Drive; the next sync sends it. */
+  exporting?: boolean;
   /** The kind of file. */
   format?: "epub" | "pdf";
 }

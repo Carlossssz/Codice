@@ -375,12 +375,26 @@ struct LocalBook {
     account: Option<String>,
     drive_id: Option<String>,
     meta_dirty: bool,
+    /// The user asked to send it to Drive (with automatic export off, only
+    /// these are uploaded).
+    export: bool,
+}
+
+/// Whether every downloaded book goes to Drive ("Exportar automaticamente",
+/// on by default) or only those the user exports.
+pub(crate) fn auto_export(library: &Library) -> Result<bool> {
+    let on: Option<i64> = library
+        .db()?
+        .query_row("SELECT auto_export FROM drive_options WHERE singleton=1", [], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(on.unwrap_or(1) != 0)
 }
 
 fn local_books(library: &Library) -> Result<Vec<LocalBook>> {
     let db = library.db()?;
     let mut query = db
-        .prepare("SELECT id,title,author,publisher,language,description,cover,drive_account,drive_id,drive_meta_dirty FROM books")
+        .prepare("SELECT id,title,author,publisher,language,description,cover,drive_account,drive_id,drive_meta_dirty,drive_export FROM books")
         .map_err(|e| e.to_string())?;
     let rows = query
         .query_map([], |r| {
@@ -395,6 +409,7 @@ fn local_books(library: &Library) -> Result<Vec<LocalBook>> {
                 account: r.get(7)?,
                 drive_id: r.get(8)?,
                 meta_dirty: r.get::<_, i64>(9)? != 0,
+                export: r.get::<_, i64>(10)? != 0,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -727,6 +742,7 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
     }
     // The EPUBs.
     let locals = local_books(library)?;
+    let auto = auto_export(library)?;
     let known_books: HashSet<String> = locals.iter().map(|book| book.id.clone()).collect();
     let mut uploaded: HashSet<String> = HashSet::new();
     for book in &locals {
@@ -738,8 +754,9 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
                 library.delete(&book.id, false)?;
                 report.removed += 1;
             }
-            // Only on this device: send it to Drive.
-            None if downloaded => {
+            // Only on this device: send it to Drive, with automatic export on
+            // or when the user asked; otherwise it stays only here.
+            None if downloaded && (auto || book.export) => {
                 let result = upload_book(&client, library, book, account, &folder);
                 if result.is_ok() {
                     report.uploaded += 1;
@@ -865,7 +882,8 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
 fn push_only(client: &Client, library: &Library, account: &str) -> Result<Option<SyncReport>> {
     let books = local_books(library)?;
     let linked = |book: &LocalBook| book.account.as_deref() == Some(account) && book.drive_id.is_some();
-    if books.iter().any(|book| !linked(book) && library.book_path(&book.id).is_file()) {
+    let auto = auto_export(library)?;
+    if books.iter().any(|book| (auto || book.export) && !linked(book) && library.book_path(&book.id).is_file()) {
         return Ok(None);
     }
     let mut hidden: Hidden = HashMap::new();
@@ -1149,8 +1167,61 @@ fn upload_book(client: &Client, library: &Library, book: &LocalBook, account: &s
     let drive_id = client.upload(metadata, mime, file, size)?.id;
     library
         .db()?
-        .execute("UPDATE books SET drive_account=?2, drive_id=?3 WHERE id=?1", params![book.id, account, drive_id])
+        .execute("UPDATE books SET drive_account=?2, drive_id=?3, drive_export=0 WHERE id=?1", params![book.id, account, drive_id])
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Marks books to go to Drive on the next sync. Books already there, or not
+/// downloaded, are left as they are; the answer is how many were marked.
+#[tauri::command]
+pub fn drive_export(library: State<Library>, ids: Vec<String>) -> Result<usize> {
+    let account: Option<String> = library
+        .db()?
+        .query_row("SELECT account FROM cloud WHERE singleton=1", [], |r| r.get(0))
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let account = account.ok_or("Conecte uma conta Google para exportar.")?;
+    let mut marked = 0;
+    for id in &ids {
+        valid_id(id)?;
+        if !library.book_path(id).is_file() {
+            continue;
+        }
+        marked += library
+            .db()?
+            .execute(
+                "UPDATE books SET drive_export=1 WHERE id=?1 AND NOT (drive_id IS NOT NULL AND drive_account IS ?2)",
+                params![id, account],
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(marked)
+}
+
+#[tauri::command]
+pub fn drive_auto_export(library: State<Library>) -> Result<bool> {
+    auto_export(&library)
+}
+
+#[tauri::command]
+pub fn drive_set_auto_export(library: State<Library>, on: bool) -> Result<()> {
+    library
+        .db()?
+        .execute(
+            "INSERT INTO drive_options(singleton, auto_export) VALUES(1, ?1)
+             ON CONFLICT(singleton) DO UPDATE SET auto_export=excluded.auto_export",
+            [on as i64],
+        )
+        .map_err(|e| e.to_string())?;
+    // Turned on again: the books that stayed only here go on the next sync.
+    if on {
+        for book in local_books(&library)? {
+            if book.drive_id.is_none() && library.book_path(&book.id).is_file() {
+                library.db()?.execute("UPDATE books SET drive_export=1 WHERE id=?1", [&book.id]).map_err(|e| e.to_string())?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1302,7 +1373,7 @@ pub(crate) fn pending(library: &Library) -> Result<bool> {
         .db()?
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM cloud) AND (
-                EXISTS(SELECT 1 FROM drive_trash) OR EXISTS(SELECT 1 FROM books WHERE drive_meta_dirty=1 OR items_dirty=1 OR sessions_dirty=1)
+                EXISTS(SELECT 1 FROM drive_trash) OR EXISTS(SELECT 1 FROM books WHERE drive_meta_dirty=1 OR items_dirty=1 OR sessions_dirty=1 OR (drive_export=1 AND drive_id IS NULL))
                 OR EXISTS(SELECT 1 FROM book_state WHERE dirty=1) OR EXISTS(SELECT 1 FROM preferences WHERE colors_dirty=1)
                 OR EXISTS(SELECT 1 FROM collections_sync WHERE dirty=1))",
             [],

@@ -9,6 +9,7 @@ mod page_maps;
 mod profiles;
 mod reading_items;
 mod reading_sessions;
+pub(crate) mod startup_log;
 mod translate;
 #[cfg(test)]
 mod tests;
@@ -212,7 +213,7 @@ pub fn run() {
                 match Library::open(&root) {
                     Ok(library) => break library,
                     Err(e) => {
-                        eprintln!("Codice: a biblioteca não abriu (tentativa {}): {e}", attempt + 1);
+                        startup_log::note(&root, &format!("a biblioteca não abriu (tentativa {}): {e}", attempt + 1));
                         attempt += 1;
                         if attempt == 5 {
                             return Err(std::io::Error::other(e).into());
@@ -280,6 +281,9 @@ pub fn run() {
             drive::cloud_set_account,
             drive::drive_sync,
             drive::drive_pending,
+            drive::drive_export,
+            drive::drive_auto_export,
+            drive::drive_set_auto_export,
             drive::drive_download,
             drive::drive_trash_pending,
             drive::remove_download,

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import type { Book } from "./catalog";
 import { Icon } from "./Icon";
 
@@ -91,8 +92,11 @@ export function CollectionTiles({ books, items, open, refresh }: {
 
 /** The top of an open collection: its name, how many books, and the
  * buttons to add books, rename and delete it. */
-export function CollectionBar({ books, collection, close, refresh }: {
+export function CollectionBar({ books, collection, close, refresh, header }: {
   books: Book[]; collection: Collection; close: () => void; refresh: () => Promise<void>;
+  /** The library's top bar, which becomes the collection's own while it is
+   * open (Carlos, 16/12/2026); none while books are being selected. */
+  header: HTMLElement | null;
 }) {
   const [dialog, setDialog] = useState<"" | "rename" | "delete" | "add">("");
   const [busy, setBusy] = useState(false);
@@ -106,13 +110,14 @@ export function CollectionBar({ books, collection, close, refresh }: {
   }
   const shown = books.filter(book => norm(book.title + " " + book.author).includes(norm(query.trim())));
   return <>
-    <div className="collection-bar">
+    {header && createPortal(<>
       <button className="icon-button" aria-label="Voltar às coleções" onClick={close}><Icon name="back"/></button>
-      <div className="collection-bar-title"><h2>{collection.name}</h2><span>{count(collection.books.length)}</span></div>
+      <div className="collection-bar-title"><h1>{collection.name}</h1><span>{count(collection.books.length)}</span></div>
       <button className="icon-button" aria-label="Renomear coleção" onClick={() => setDialog("rename")}><Icon name="pencil"/></button>
       <button className="icon-button" aria-label="Excluir coleção" onClick={() => setDialog("delete")}><Icon name="trash"/></button>
-    </div>
-    <button className="collection-add" onClick={() => { setQuery(""); setDialog("add"); }}><Icon name="plus"/>Adicionar livros</button>
+    </>, header)}
+    <button className="collection-add" aria-label="Adicionar livros" title="Adicionar livros"
+      onClick={() => { setQuery(""); setDialog("add"); }}><Icon name="plus"/></button>
     {error && !dialog && <p role="alert">{error}</p>}
     {dialog === "rename" && <NameDialog title="Renomear coleção" initial={collection.name} action="Salvar"
       onClose={() => setDialog("")}

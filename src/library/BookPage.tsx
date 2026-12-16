@@ -40,14 +40,20 @@ interface Props {
   onEdit: () => void;
   onNotice: (text: string) => void;
   onRemoveDownload: () => Promise<void>;
+  /** Books go to Drive by hand ("Exportar automaticamente" off, an account connected). */
+  canExport: boolean;
+  onExport: () => Promise<void>;
   onDelete: () => Promise<void>;
 }
 
 /** What opens from a book's ⋮: the cover large, its reading state, the
  * collections it is in and everything that can be done with it. */
 export function BookPage({ book, favorite, status, progress, collections, refreshCollections, onClose, onRead, onFavorite,
-  onStatus, onEdit, onNotice, onRemoveDownload, onDelete }: Props) {
-  const [confirm, setConfirm] = useState<"" | "delete" | "remove">("");
+  onStatus, onEdit, onNotice, onRemoveDownload, canExport, onExport, onDelete }: Props) {
+  const [confirm, setConfirm] = useState<"" | "delete" | "remove" | "export">("");
+  // Exported from this page: shown at once, before the library's list comes back.
+  const [exported, setExported] = useState(false);
+  const exporting = book.exporting || exported;
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -86,7 +92,10 @@ export function BookPage({ book, favorite, status, progress, collections, refres
   }
   async function confirmed() {
     setBusy(true); setError("");
-    try { await (confirm === "delete" ? onDelete() : onRemoveDownload()); setConfirm(""); onClose(); }
+    try {
+      if (confirm === "export") { await onExport(); setExported(true); setConfirm(""); onNotice("O livro vai para o Google Drive."); return; }
+      await (confirm === "delete" ? onDelete() : onRemoveDownload()); setConfirm(""); onClose();
+    }
     catch (cause) { fail(cause); }
     finally { setBusy(false); }
   }
@@ -203,6 +212,12 @@ export function BookPage({ book, favorite, status, progress, collections, refres
               <span className="settings-label">Compartilhar<small>Enviar o EPUB para outro app</small></span>
             </button>
           </>}
+          {book.downloaded && !book.onDrive && canExport && <button className="settings-link" disabled={exporting}
+            onClick={() => { setError(""); setConfirm("export"); }}>
+            <span className="settings-icon"><Icon name="cloudUp"/></span>
+            <span className="settings-label">{exporting ? "Indo para o Google Drive" : "Exportar para o Google Drive"}
+              <small>{exporting ? "Sobe na próxima sincronização" : "Guarda o livro e a sua leitura na pasta Códice do Drive"}</small></span>
+          </button>}
           {book.downloaded && book.onDrive && <button className="settings-link" onClick={() => { setError(""); setConfirm("remove"); }}>
             <span className="settings-icon"><Icon name="cloudOff"/></span>
             <span className="settings-label">Remover download<small>Libera espaço; o livro continua no Google Drive</small></span>
@@ -219,20 +234,22 @@ export function BookPage({ book, favorite, status, progress, collections, refres
     {creating && <NameDialog title="Nova coleção" action="Criar e adicionar" onClose={() => setCreating(false)}
       onSave={async name => { const id = await createCollection(name); await setMembership(id, book.id, true); await refreshCollections(); }}/>}
 
-    {confirm && <dialog className="book-sheet book-actions" aria-label={confirm === "delete" ? "Excluir livro" : "Remover download"}
+    {confirm && <dialog className="book-sheet book-actions" aria-label={confirm === "delete" ? "Excluir livro" : confirm === "export" ? "Exportar para o Google Drive" : "Remover download"}
       ref={el => { if (el && !el.open) el.showModal(); }}
       onCancel={e => { e.preventDefault(); if (!busy) setConfirm(""); }}
       onClick={e => { if (!busy && e.target === e.currentTarget) setConfirm(""); }}>
       <div className="sheet-content">
-        <header className="sheet-header"><h2>{confirm === "delete" ? "Excluir livro?" : "Remover download?"}</h2></header>
+        <header className="sheet-header"><h2>{confirm === "delete" ? "Excluir livro?" : confirm === "export" ? "Exportar para o Google Drive?" : "Remover download?"}</h2></header>
         <p className="sheet-text">{confirm === "delete"
           ? `“${book.title}” será removido da biblioteca de todos os perfis, junto com o progresso, marcadores e citações deste perfil${book.onDrive ? ", e o arquivo vai para a lixeira do Google Drive" : ""}.`
+          : confirm === "export"
+          ? `“${book.title}” vai para a pasta Códice do Google Drive, junto com o progresso, os marcadores e as citações deste perfil.`
           : `O arquivo de “${book.title}” sai deste aparelho e continua no Google Drive. O progresso, os marcadores e as citações ficam salvos; para ler de novo, toque no livro para baixá-lo.`}</p>
         {error && <p role="alert">{error}</p>}
         <div className="collection-buttons">
           <button disabled={busy} onClick={() => { setConfirm(""); setError(""); }}>Cancelar</button>
           <button className={confirm === "delete" ? "collection-danger" : "collection-primary"} disabled={busy} onClick={() => void confirmed()}>
-            {confirm === "delete" ? "Excluir livro" : "Remover download"}</button>
+            {confirm === "delete" ? "Excluir livro" : confirm === "export" ? "Exportar" : "Remover download"}</button>
         </div>
       </div>
     </dialog>}

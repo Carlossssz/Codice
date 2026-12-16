@@ -41,6 +41,13 @@ export const setCloudAccount = (account: string | null) => invoke<void>('cloud_s
 /** Whether something made here still has to reach Drive. */
 export const drivePending = () => invoke<boolean>('drive_pending')
 export const removeDownload = (id: string) => invoke<void>('remove_download', { id })
+/** Marks books to go to Drive on the next sync (only those not there yet);
+ * the answer is how many were marked. */
+export const exportToDrive = (ids: string[]) => invoke<number>('drive_export', { ids })
+/** "Exportar automaticamente": every downloaded book goes to Drive (on by
+ * default), or only those exported by hand. */
+export const autoExport = () => invoke<boolean>('drive_auto_export')
+export const setAutoExport = (on: boolean) => invoke<void>('drive_set_auto_export', { on })
 
 export const syncDrive = (account: string) =>
   withToken(account, token => invoke<SyncReport>('drive_sync', { token, account }))

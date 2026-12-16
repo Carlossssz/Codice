@@ -85,6 +85,8 @@ pub struct Book {
     /// Saved in the connected Google Drive account.
     #[serde(rename = "onDrive")]
     on_drive: bool,
+    /// Asked to go to Google Drive; the next sync sends it.
+    exporting: bool,
     /// "epub" or "pdf".
     format: String,
 }
@@ -189,8 +191,10 @@ fn recover_if_damaged(path: &Path) -> Result<()> {
     } else {
         let _ = fs::remove_file(&recovered);
     }
-    eprintln!("library: banco danificado guardado em {}; {}", kept.display(),
-        if copied { "dados legíveis recuperados" } else { "banco novo" });
+    if let Some(folder) = path.parent() {
+        crate::startup_log::note(folder, &format!("banco danificado guardado em {}; {}", kept.display(),
+            if copied { "dados legíveis recuperados" } else { "banco novo" }));
+    }
     Ok(())
 }
 
@@ -238,7 +242,7 @@ impl Library {
         if let Some(id) = active {
             // A profile that no longer opens sends the user to the profile list.
             if let Err(e) = crate::profiles::activate(&library, &id) {
-                eprintln!("Codice: o perfil {id} não abriu: {e}");
+                crate::startup_log::note(root, &format!("o perfil {id} não abriu: {e}"));
                 crate::profiles::leave(&library)?;
             }
         }
@@ -283,6 +287,8 @@ impl Library {
             include_str!("../migrations/024_book_format.sql"),
             include_str!("../migrations/025_other_profiles.sql"),
             include_str!("../migrations/026_other_reading_time.sql"),
+            include_str!("../migrations/027_drive_export.sql"),
+            include_str!("../migrations/028_relink_shared_books.sql"),
         ];
         if version as usize > migrations.len() {
             return Err("Esta biblioteca requer uma versão mais recente do leitor.".into());
@@ -446,6 +452,10 @@ impl Library {
             )
             .map_err(err)?;
         }
+        // The books came without their link to Drive, which only a full sync
+        // finds: the feed's shortcut must not skip it (else they look as if
+        // only on this device).
+        tx.execute("UPDATE drive_feed SET stale=stale+1", []).map_err(err)?;
         tx.commit().map_err(err)
     }
     /** Copies what the Android widgets need (books in the library's order,
@@ -733,14 +743,16 @@ impl Library {
     pub fn list(&self) -> Result<Vec<Book>> {
         let db = self.db()?;
         let mut query = db.prepare("SELECT b.id,title,author,publisher,language,description,cover,cfi,
-            COALESCE(b.drive_id IS NOT NULL AND b.drive_account=(SELECT account FROM cloud WHERE singleton=1), 0),format
+            COALESCE(b.drive_id IS NOT NULL AND b.drive_account=(SELECT account FROM cloud WHERE singleton=1), 0),format,drive_export
             FROM books b LEFT JOIN positions p ON b.id=p.book_id ORDER BY activity_order DESC,b.rowid DESC").map_err(err)?;
         let rows = query
             .query_map([], |r| {
                 let id: String = r.get(0)?;
+                let on_drive: bool = r.get(8)?;
                 Ok(Book {
                     downloaded: self.book_path(&id).is_file(),
-                    on_drive: r.get(8)?,
+                    on_drive,
+                    exporting: !on_drive && r.get::<_, i64>(10)? != 0,
                     id,
                     title: r.get(1)?,
                     author: r.get(2)?,

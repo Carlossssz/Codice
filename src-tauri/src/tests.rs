@@ -200,6 +200,30 @@ fn rejects_unknown_images_ids_and_positions() {
 }
 
 #[test]
+fn export_is_automatic_by_default_and_a_marked_book_is_pending() {
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::open_test(root.path());
+    let id = library.stage(&epub(&[])).unwrap();
+    library.import(id.clone(), metadata("Só aqui"), None).unwrap();
+    library.db().unwrap().execute("INSERT INTO cloud(singleton,account) VALUES(1,'a@gmail.com')", []).unwrap();
+    assert!(crate::drive::auto_export(&library).unwrap());
+    assert!(!crate::drive::pending(&library).unwrap());
+    assert_eq!(serde_json::to_value(library.list().unwrap()).unwrap()[0]["exporting"], false);
+
+    library.db().unwrap().execute("INSERT INTO drive_options(singleton,auto_export) VALUES(1,0)", []).unwrap();
+    assert!(!crate::drive::auto_export(&library).unwrap());
+    // Exported by hand: it waits for the next sync, which has something to send.
+    library.db().unwrap().execute("UPDATE books SET drive_export=1 WHERE id=?1", [&id]).unwrap();
+    assert_eq!(serde_json::to_value(library.list().unwrap()).unwrap()[0]["exporting"], true);
+    assert!(crate::drive::pending(&library).unwrap());
+    // Once on Drive it is no longer on its way.
+    library.db().unwrap().execute("UPDATE books SET drive_account='a@gmail.com', drive_id='E1', drive_export=0 WHERE id=?1", [&id]).unwrap();
+    let listed = serde_json::to_value(library.list().unwrap()).unwrap();
+    assert_eq!(listed[0]["exporting"], false);
+    assert_eq!(listed[0]["onDrive"], true);
+}
+
+#[test]
 fn drive_previews_belong_to_their_account_and_deletions_wait_for_the_trash() {
     let root = tempfile::tempdir().unwrap();
     let library = Library::open_test(root.path());
@@ -657,4 +681,26 @@ fn the_first_profile_takes_the_library_from_before_profiles() {
     assert!(library.profiles().unwrap().find(&profile.id).unwrap().legacy);
     // Its books are shared with the profiles made after it.
     assert!(root.path().join("books").join(format!("{id}.json")).is_file());
+}
+
+#[test]
+fn a_book_from_another_profile_makes_the_next_sync_a_full_one() {
+    let root = tempfile::tempdir().unwrap();
+    let library = Library::open_test(root.path());
+    let ana = library.profiles().unwrap().active.clone().unwrap();
+    let bia = crate::profiles::create(&library, "Bia").unwrap();
+    crate::profiles::activate(&library, &bia.id).unwrap();
+    // Bia synced a moment ago and nothing changed on Drive since then.
+    library.db().unwrap().execute(
+        "INSERT INTO drive_feed(account,token,stale,synced_at) VALUES('a@gmail.com','t',0,?1)", [crate::feed::now_ms()],
+    ).unwrap();
+    assert_eq!(crate::feed::stale(&library, "a@gmail.com").unwrap(), (0, false));
+    // Ana imports a book; opening Bia again brings it from the shared folder,
+    // not yet linked to Drive: the shortcut must give way to a full sync.
+    crate::profiles::activate(&library, &ana).unwrap();
+    let id = library.stage(&epub(&[])).unwrap();
+    library.import(id.clone(), metadata("Do outro perfil"), None).unwrap();
+    crate::profiles::activate(&library, &bia.id).unwrap();
+    assert_eq!(serde_json::to_value(library.list().unwrap()).unwrap()[0]["id"], id.as_str());
+    assert_eq!(crate::feed::stale(&library, "a@gmail.com").unwrap().0, 1);
 }

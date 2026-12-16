@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { Book } from "./catalog";
 import { Choice, Picker } from "../Choice";
 import { isTauri } from "@tauri-apps/api/core";
+import { autoExport } from "./cloud";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { CollectionBar, CollectionTiles, listCollections, type Collection } from "./Collections";
 import { BookPage } from "./BookPage";
@@ -49,7 +50,9 @@ const readingStatuses = ["Para ler", "Em leitura", "Lidos"] as const;
 const readingOptions = readingStatuses.map(value => ({ value, label: value }));
 const filters = [{ value: "Todos", label: "Todos" }, ...readingOptions];
 /** With Google Drive, books can also be picked by whether they are on this device. */
-const driveFilters = [...filters, { value: "Baixados", label: "Baixados" }, { value: "Não baixados", label: "Não baixados" }];
+const driveFilters = [...filters, { value: "Baixados", label: "Baixados" }, { value: "Não baixados", label: "Não baixados" },
+  // Books only on this device, not yet in Drive (Carlos, 16/12/2026).
+  { value: "Não enviados", label: "Não enviados" }];
 const orders = [
   { value: "added", label: "Mais recentes" },
   { value: "title", label: "Título" },
@@ -76,6 +79,10 @@ interface Props {
   onEdit: (book: Book) => void;
   onDelete: (book: Book) => Promise<void>;
   onRemoveDownload: (book: Book) => Promise<void>;
+  /** Sends books to Google Drive on request; answers how many were marked. */
+  onExport: (ids: string[]) => Promise<number>;
+  /** "Exportar automaticamente" changed: on again, the books left here go. */
+  onAutoExport: (on: boolean) => Promise<void>;
   onReturnToReader?: () => void;
   /** The page opened from the book: its appearances or Configurações. */
   readerPage?: "appearance" | "settings";
@@ -99,7 +106,7 @@ interface Props {
   downloads: Record<string, number>;
 }
 
-export default function Library({ books, importing, opening, status, onImport, onOpen, onEdit, onDelete, onRemoveDownload, onReturnToReader, readerPage, onNotice, handlesBack,
+export default function Library({ books, importing, opening, status, onImport, onOpen, onEdit, onDelete, onRemoveDownload, onExport, onAutoExport, onReturnToReader, readerPage, onNotice, handlesBack,
   account, accountAvailable, syncing, onSync, onConnect, onDisconnect, downloads, profileName, profileIcon, onSwitchProfile }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
@@ -158,11 +165,39 @@ export default function Library({ books, importing, opening, status, onImport, o
   // The books chosen with a long press, to share or remove their downloads
   // together; null outside the selection.
   const [picked, setPicked] = useState<Set<string> | null>(null);
+  // An open collection's own top bar, filled by CollectionBar.
+  const [collectionHeader, setCollectionHeader] = useState<HTMLElement | null>(null);
   const [removing, setRemoving] = useState<"" | "ask" | "busy">("");
   const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
   const pickedBooks = picked ? books.filter(book => picked.has(book.id)) : [];
   const shareable = pickedBooks.filter(book => book.downloaded);
   const removable = pickedBooks.filter(book => book.downloaded && book.onDrive);
+  // "Exportar automaticamente" (on by default). Off, books go to Drive only
+  // when exported here: from the selection or the book's page.
+  const [autoExporting, setAutoExporting] = useState(true);
+  useEffect(() => {
+    if (!isTauri() || !account) return;
+    let active = true;
+    autoExport().then(on => { if (active) setAutoExporting(on); }, () => undefined);
+    return () => { active = false; };
+  }, [account]);
+  async function changeAutoExport(on: boolean) {
+    setAutoExporting(on);
+    try { await onAutoExport(on); }
+    catch (cause) { setAutoExporting(!on); onNotice(cause instanceof Error ? cause.message : String(cause)); }
+  }
+  // Books that can go to Drive: downloaded, not there yet and not on their way.
+  const exportable = account && !autoExporting ? pickedBooks.filter(book => book.downloaded && !book.onDrive && !book.exporting) : [];
+  const [exporting, setExporting] = useState<"" | "ask" | "busy">("");
+  async function exportChosen() {
+    setExporting("busy");
+    try {
+      const marked = await onExport(exportable.map(book => book.id));
+      onNotice(marked === 1 ? "1 livro vai para o Google Drive." : marked + " livros vão para o Google Drive.");
+      setPicked(null);
+    } catch (cause) { onNotice(cause instanceof Error ? cause.message : String(cause)); }
+    finally { setExporting(""); }
+  }
   function toggle(book: Book) {
     setPicked(current => {
       const next = new Set(current ?? []);
@@ -246,6 +281,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     if (grouping && (!groupOf(book) || (group && groupOf(book) !== group))) return false;
     if (filter === "Baixados") return book.downloaded;
     if (filter === "Não baixados") return !book.downloaded;
+    if (filter === "Não enviados") return book.downloaded && !book.onDrive;
     return filter === "Todos" || statusOf(book) === filter;
   });
   const filtered = scoped.filter(book => norm(book.title + " " + book.author).includes(needle));
@@ -305,6 +341,9 @@ export default function Library({ books, importing, opening, status, onImport, o
             <circle cx="12" cy="12" r="8.5" pathLength="100" strokeDasharray={loading > 0 ? loading + " 100" : "30 100"}/>
           </svg>}
         </span>}
+        {account && book.downloaded && !book.onDrive && !picked && <span className="book-pending"
+          title={book.exporting ? "Sobe para o Google Drive na próxima sincronização" : "Só neste aparelho, ainda não está no Google Drive"}>
+          <Icon name="cloudUp"/></span>}
         {read && book.downloaded && <span className="book-read" aria-hidden="true"><span>Lido</span></span>}
         <span className="book-info"><strong>{book.title}</strong><em>{authorOf(book)}</em></span>
       </button>
@@ -403,10 +442,11 @@ export default function Library({ books, importing, opening, status, onImport, o
           ? <button className="icon-button top-actions" aria-label="Desmarcar todos" onClick={() => setPicked(null)}><Icon name="selectNone"/></button>
           : <button className="icon-button top-actions" aria-label="Selecionar todos" onClick={() => setPicked(new Set([...picked, ...filtered.map(book => book.id)]))}><Icon name="selectAll"/></button>)}
         {bookFilesAvailable() && <button className={"icon-button" + (filtered.length > 0 ? "" : " top-actions")} aria-label="Compartilhar" onClick={() => void shareChosen()}><Icon name="share"/></button>}
-        {removable.length > 0 && <button className={"icon-button" + (bookFilesAvailable() || filtered.length > 0 ? "" : " top-actions")} aria-label="Remover download"
-
+        {exportable.length > 0 && <button className={"icon-button" + (bookFilesAvailable() || filtered.length > 0 ? "" : " top-actions")} aria-label="Exportar para o Google Drive"
+          onClick={() => setExporting("ask")}><Icon name="cloudUp"/></button>}
+        {removable.length > 0 && <button className={"icon-button" + (bookFilesAvailable() || filtered.length > 0 || exportable.length > 0 ? "" : " top-actions")} aria-label="Remover download"
           onClick={() => setRemoving("ask")}><Icon name="cloudOff"/></button>}
-      </header> :
+      </header> : openCollection && !showingSettings ? <header className="topbar collection-topbar" ref={setCollectionHeader}/> :
       <header className="topbar">
         <button className="icon-button" aria-label={onReturnToReader && !(readerPage === "settings" && subpageOpen) ? "Voltar ao livro" : appearanceSettings || showingFonts || showingAccount || showingNudge ? "Voltar às configurações" :
           showingSettings ? "Voltar à biblioteca" : "Abrir menu lateral"}
@@ -482,6 +522,15 @@ export default function Library({ books, importing, opening, status, onImport, o
                   <span className="settings-label">{syncing ? "Sincronizando…" : "Sincronizar agora"}
                     <small>Também dá para puxar a biblioteca para baixo</small>
                   </span>
+                </button>}
+                {account && <button className="settings-link" role="switch" aria-checked={autoExporting} disabled={accountBusy}
+                  onClick={() => void changeAutoExport(!autoExporting)}>
+                  <span className="settings-icon"><Icon name="cloudUp"/></span>
+                  <span className="settings-label">Exportar automaticamente
+                    <small>{autoExporting ? "Todo livro deste aparelho vai para o Google Drive"
+                      : "Só vão para o Google Drive os livros que você exportar, na página do livro ou selecionando vários"}</small>
+                  </span>
+                  <span className="settings-switch" aria-hidden="true"/>
                 </button>}
                 {account && <button className="settings-link settings-danger" disabled={accountBusy} onClick={() => void accountTask(onDisconnect)}>
                   <span className="settings-icon"><Icon name="cloudOff"/></span>
@@ -595,7 +644,8 @@ export default function Library({ books, importing, opening, status, onImport, o
           </section>
         </div> : <>
           {account && <PullToRefresh onRefresh={onSync}/>}
-          {openCollection && <CollectionBar books={books} collection={openCollection} close={() => setSelected("")} refresh={refreshCollections}/>}
+          {openCollection && <CollectionBar books={books} collection={openCollection} close={() => setSelected("")} refresh={refreshCollections}
+            header={picked ? null : collectionHeader}/>}
           {section === "Biblioteca" && !query && <GoalCard onOpen={() => navigate("Tempo de leitura")}/>}
           {!collectionTiles && <>
           <label className="library-search"><Icon name="search"/><input type="search" aria-label="Buscar na biblioteca"
@@ -656,12 +706,27 @@ export default function Library({ books, importing, opening, status, onImport, o
           </div>
         </div>
       </dialog>}
+      {exporting && <dialog className="book-sheet book-actions" aria-label="Exportar para o Google Drive"
+        ref={el => { if (el && !el.open) el.showModal(); }}
+        onCancel={e => { e.preventDefault(); if (exporting !== "busy") setExporting(""); }}
+        onClick={e => { if (exporting !== "busy" && e.target === e.currentTarget) setExporting(""); }}>
+        <div className="sheet-content">
+          <header className="sheet-header"><h2>{exportable.length === 1 ? "Exportar para o Google Drive?" : `Exportar ${exportable.length} livros para o Google Drive?`}</h2></header>
+          <p className="sheet-text">{exportable.length === 1 ? `“${exportable[0].title}” vai` : "Os livros vão"} para a pasta Códice do Google Drive, junto com o progresso, os marcadores e as citações deste perfil.{exportable.length < pickedBooks.length ? " Livros que já estão no Google Drive ou não foram baixados ficam como estão." : ""}</p>
+          <div className="collection-buttons">
+            <button disabled={exporting === "busy"} onClick={() => setExporting("")}>Cancelar</button>
+            <button className="collection-primary" disabled={exporting === "busy"} onClick={() => void exportChosen()}>Exportar</button>
+          </div>
+        </div>
+      </dialog>}
       {actions && <BookPage key={actions.id} book={actions} favorite={!!details[actions.id]?.favorite} status={statusOf(actions)}
         progress={details[actions.id]?.progress} collections={collections} refreshCollections={refreshCollections}
         onClose={() => setActions(null)} onRead={() => onOpen(actions)} onEdit={() => onEdit(actions)} onNotice={onNotice}
         onFavorite={() => changeDetails(actions.id, { favorite: !details[actions.id]?.favorite })}
         onStatus={status => changeDetails(actions.id, { status })}
         onRemoveDownload={() => onRemoveDownload(actions)}
+        canExport={!!account && !autoExporting}
+        onExport={async () => { await onExport([actions.id]); }}
         onDelete={async () => {
           await onDelete(actions);
           const localBooks = { ...loadLibrary().books };
