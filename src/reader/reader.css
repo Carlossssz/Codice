@@ -263,3 +263,79 @@ dialog.book-sheet.reader-appearance {
 @keyframes translation-in { from { opacity:0; transform:translateY(10px) scale(.97); } }
 @keyframes translation-shimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
 @media(prefers-reduced-motion:reduce) { .reader-translation-backdrop,.reader-translation,.reader-translation-loading i { animation:none; } }
+
+/* Windows: in a wide window the top bar and the page bar stay a compact strip in the middle,
+   not the whole width of the screen. */
+html[data-desktop] :is(.reader-toolbar,.reader-footer) { inset-inline:max(clamp(8px,3vw,28px),calc(50% - 340px)); }
+
+/* Windows: Aparência as a thin toolbar on top of the book, shown with the
+   reader's bars, like a text editor's (Ribbon.tsx, pedido do Carlos). It lies
+   over the page, so showing and hiding it never moves the text. The window
+   has no frame while reading: minimize, maximize and close are at its end. */
+.reader-ribbon { position:absolute; inset:0 0 auto; z-index:4; background:#141210; border-bottom:1px solid #2b251e; box-shadow:0 4px 18px #0006; }
+.reader-ribbon[hidden] { display:none; }
+.reader-with-ribbon .reader-toolbar { top:56px; }
+.ribbon { position:relative; display:flex; align-items:center; height:46px; padding:0 0 0 8px; color:#e6dccd; font:13px/1 "Segoe UI",system-ui,sans-serif; }
+.ribbon-tools {
+  display:flex; align-items:center; gap:2px; flex:1 1 auto; min-width:0; height:100%;
+  overflow-x:auto; scrollbar-width:none;
+}
+.ribbon-tools::-webkit-scrollbar { display:none; }
+/* As wide as the window buttons on the right, so the tools sit in the middle
+   of the window; it gives way first when the window is narrow. */
+.ribbon::before { content:""; flex:0 50 138px; min-width:0; }
+.ribbon-tools > :first-child { margin-left:auto; }
+.ribbon-tools > :last-child { margin-right:auto; }
+.ribbon-divider { flex:none; width:1px; height:22px; margin:0 8px; background:#332b22; }
+.ribbon button, .ribbon .picker-trigger {
+  display:inline-flex; align-items:center; justify-content:center; gap:4px; flex:none;
+  height:32px; min-height:32px; min-width:32px; padding:0 6px; margin:0;
+  background:transparent; border:1px solid transparent; border-radius:6px; color:inherit; font:inherit; cursor:pointer;
+}
+.ribbon button:hover:not(:disabled), .ribbon .picker-trigger:hover:not(:disabled), .ribbon-menu-button[aria-expanded=true] { background:#262019; }
+.ribbon button:disabled { opacity:.35; cursor:default; }
+.ribbon svg { width:18px; height:18px; flex:none; }
+.ribbon-menu-button > svg:last-child, .ribbon .picker-trigger > svg:last-child { width:12px; height:12px; color:#9c8a74; }
+.ribbon-list .picker-trigger { padding:0 8px; gap:6px; }
+.ribbon-list .choice-option-label { display:inline-flex; align-items:center; gap:7px; white-space:nowrap; overflow-wrap:normal; flex-direction:row-reverse; }
+.ribbon .reader-preset-swatch { display:inline-grid; place-items:center; width:24px; height:20px; border-radius:5px; font:700 11px Georgia,serif; box-shadow:0 0 0 1px #0006; }
+.ribbon-font .ribbon-menu-button { width:128px; justify-content:space-between; padding:0 8px 0 10px; }
+.ribbon-font-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ribbon-number { display:inline-flex; align-items:center; flex:none; height:30px; margin-left:4px; border:1px solid #3a3128; border-radius:6px; }
+.ribbon-number button { min-width:26px; width:26px; height:28px; min-height:28px; padding:0; border:0; border-radius:5px; color:#c9b69e; font-size:16px; }
+.ribbon-number output { min-width:32px; text-align:center; font-variant-numeric:tabular-nums; color:#f1e7d8; }
+.ribbon-window { display:flex; flex:none; height:100%; margin-left:8px; }
+.ribbon-window button { height:100%; min-height:0; width:46px; border-radius:0; color:#cfc3b2; }
+.ribbon-window button:hover:not(:disabled) { background:#2a241d; }
+.ribbon-window .ribbon-close:hover:not(:disabled) { background:#c42b1c; color:#fff; }
+.ribbon-window svg { width:15px; height:15px; }
+/* The menus, as in a text editor: below their button, over the page. */
+.ribbon-menu {
+  position:fixed; z-index:30; display:grid; min-width:190px; padding:6px 0;
+  background:#1e1a16; border:1px solid #3a3128; border-radius:8px; box-shadow:0 10px 30px #000a;
+  color:#e6dccd; font:13px/1.2 "Segoe UI",system-ui,sans-serif;
+}
+.ribbon-menu hr { margin:6px 0; border:0; border-top:1px solid #332b22; }
+.ribbon-menu .ribbon-item {
+  display:flex; align-items:center; justify-content:flex-start; gap:4px; width:100%; min-height:32px; padding:0 16px 0 6px;
+  background:transparent; border:0; color:inherit; font:inherit; text-align:left; cursor:pointer;
+}
+.ribbon-menu .ribbon-item:hover:not(:disabled) { background:#2a241d; }
+.ribbon-menu .ribbon-item:disabled { opacity:.4; cursor:default; }
+.ribbon-check { display:inline-block; width:22px; text-align:center; color:#f0c47f; }
+.ribbon-menu-icons { display:flex; gap:2px; padding:2px 8px; }
+.ribbon-menu-icons button {
+  display:grid; place-items:center; width:34px; height:32px; padding:0;
+  background:transparent; border:0; border-radius:6px; color:inherit; cursor:pointer;
+}
+.ribbon-menu-icons button:hover { background:#2a241d; }
+.ribbon-menu-icons button[aria-checked=true] { background:#3a2c1d; color:#f0c47f; }
+.ribbon-menu-icons svg { width:18px; height:18px; }
+.ribbon-menu-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:2px 10px 2px 32px; }
+.ribbon-menu-row[aria-disabled=true] { color:#7d7062; }
+.ribbon-menu .ribbon-number button { display:grid; place-items:center; background:transparent; color:#c9b69e; cursor:pointer; }
+.ribbon-menu .ribbon-number button:hover:not(:disabled) { background:#2a241d; }
+.ribbon-menu .ribbon-number button:disabled { opacity:.35; }
+.ribbon-error { position:absolute; left:50%; top:50px; transform:translateX(-50%); margin:0; padding:6px 10px; border-radius:8px; background:#3a1c18; color:#ffb4a6; white-space:nowrap; }
+/* Hidden with the bars: the pointer (Windows, pedido do Carlos). */
+.reader-shell[data-idle], .reader-shell[data-idle] * { cursor:none !important; }

@@ -14,6 +14,7 @@ export type SyncReport = {
   colors: boolean
   /** Collections came from another device. */
   collections?: boolean
+  categories?: boolean
   /** The profile in use was deleted on another device. */
   profileGone?: boolean
 }

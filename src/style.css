@@ -85,11 +85,11 @@ dialog.library-drawer {
   border-radius: 0 12px 12px 0;
   background: #191818;
 }
-.library-drawer nav { display: flex; flex-direction: column; gap: 4px; height: 100%; }
+:is(.library-drawer, .library-sidebar) nav { display: flex; flex-direction: column; gap: 4px; height: 100%; }
 /* Tempo de leitura and Configurações, apart at the bottom; Configurações last. */
-.library-drawer nav button[data-end] { margin-top: auto; position: relative; }
-.library-drawer nav button[data-end]::before { content: ""; position: absolute; left: 14px; right: 14px; top: -9px; height: 1px; background: #302b25; }
-.library-drawer nav button {
+:is(.library-drawer, .library-sidebar) nav button[data-end] { margin-top: auto; position: relative; }
+:is(.library-drawer, .library-sidebar) nav button[data-end]::before { content: ""; position: absolute; left: 14px; right: 14px; top: -9px; height: 1px; background: #302b25; }
+:is(.library-drawer, .library-sidebar) nav button {
   border: 0;
   background: transparent;
   display: flex;
@@ -100,10 +100,10 @@ dialog.library-drawer {
   text-align: left;
   font: 19px Georgia, serif;
 }
-.library-drawer nav button[aria-current] { background: #393022; color: #f2be70; }
+:is(.library-drawer, .library-sidebar) nav button[aria-current] { background: #393022; color: #f2be70; }
 /* Who is reading, at the top, apart from the sections like the bottom pair. */
-.library-drawer nav button.drawer-profile { position: relative; min-height: 80px; margin-bottom: 14px; gap: 14px; padding-inline: 10px; }
-.library-drawer nav button.drawer-profile::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: -9px; height: 1px; background: #302b25; }
+:is(.library-drawer, .library-sidebar) nav button.drawer-profile { position: relative; min-height: 80px; margin-bottom: 14px; gap: 14px; padding-inline: 10px; }
+:is(.library-drawer, .library-sidebar) nav button.drawer-profile::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: -9px; height: 1px; background: #302b25; }
 .drawer-profile .profile-avatar { width: 60px; height: 60px; font-size: 27px; }
 .drawer-profile .profile-avatar.profile-emoji { font-size: 34px; }
 .drawer-profile-name { display: grid; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -122,6 +122,12 @@ dialog.library-drawer {
   color: #cfab7d;
 }
 .library-search:focus-within { border-color: #ae8452; }
+/* Phone: the search and, beside it, Filtrar por categoria. */
+.library-search-row { display: flex; align-items: stretch; gap: clamp(7px, 2vw, 11px); }
+.library-search-row > .library-search { flex: 1; min-width: 0; }
+.library .library-search-row > button.filter { height: auto; min-height: 48px; max-width: 45%; border-radius: 15px; }
+.library .library-search-row > button.filter:has(> .choice-option-label:empty) { width: 48px; }
+.library-search-row .choice-option-label { overflow: hidden; text-overflow: ellipsis; }
 .library-search input { width: 100%; min-width: 0; min-height: 44px; border: 0; background: none; color: #f3ede2; }
 .library-search input:focus-visible { outline: none; }
 .library-search input::placeholder { color: #b2ada6; }
@@ -143,6 +149,9 @@ dialog.library-drawer {
 .filter > svg { width: 17px; height: 17px; color: #c9a77b; }
 .filter > svg:last-of-type { width: 13px; height: 13px; }
 .library button.filter:active { background: #252019; }
+/* Filtrar por categoria with none chosen: only its icon, so the filters stay on one line. */
+.library button.filter:has(> .choice-option-label:empty) { width: 44px; padding: 0; }
+.library button.filter:has(> .choice-option-label:empty) > :is(.choice-option-label, svg:last-of-type) { display: none; }
 .library .view-toggle {
   --view-control-size: clamp(44px, 11vw, 48px);
   flex: none; display: grid; place-content: center; width: var(--view-control-size); height: var(--view-control-size);
@@ -245,6 +254,12 @@ dialog.library-drawer {
 .library-groups button { width: 100%; display: flex; justify-content: space-between; }
 .library-groups span { color: #b1ada5; }
 .group-back { margin-bottom: 14px; }
+/* Categorias: one row per category, like the authors' list. */
+.category-rows button { align-items: center; }
+.category-rows .category-name { display: inline-flex; align-items: center; gap: 10px; color: inherit; }
+.category-rows .category-name svg { width: 18px; height: 18px; flex: none; color: var(--gold); }
+.category-rows .category-new { color: var(--gold); }
+.category-rows .category-new .category-name { color: var(--gold); }
 .settings { max-width: 520px; margin: 14px auto 0; }
 .settings h2 { margin: 0 0 9px 3px; color: #d9b486; font-size: .9rem; font-weight: 600; }
 .settings-card { background: #151413; border: 1px solid #302b25; border-radius: 16px; }
@@ -1120,3 +1135,197 @@ dialog.book-page::backdrop { background: #000; }
   max-width: max-content; border-radius: 19px; background: #25201a; border: 1px solid #50402d; color: #e8dcc8; font-size: 14px;
 }
 .focus-auto span { width: 26px; height: 26px; border-radius: 50%; border: 2px solid #0006; }
+
+/* ── Windows (PC): a sidebar with the sections, the search and "Importar
+   livro" in the top bar, more books per row and Configurações in two
+   columns. Only the desktop app has .library-desktop and html[data-desktop];
+   the phone layout above stays as it is. */
+html[data-desktop] ::-webkit-scrollbar { width: 12px; height: 12px; }
+html[data-desktop] ::-webkit-scrollbar-track { background: transparent; }
+html[data-desktop] ::-webkit-scrollbar-thumb { background: #3a332b; border: 3px solid transparent; border-radius: 8px; background-clip: padding-box; }
+html[data-desktop] ::-webkit-scrollbar-thumb:hover { background-color: #5a4b3a; }
+.library-desktop {
+  --shelf-gutter: 36px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  align-items: start;
+}
+/* The book chosen with a click, beside the books. */
+.library-desktop.with-panel { grid-template-columns: auto minmax(0, 1fr) clamp(320px, 27vw, 400px); }
+.library-desktop > :not(.library-sidebar):not(.book-panel) { grid-column: 2; }
+.library-sidebar {
+  grid-column: 1; grid-row: 1 / span 2;
+  position: sticky; top: 0; height: 100dvh; overflow-y: auto; overflow-x: hidden;
+  width: 252px; transition: width .2s ease;
+  display: flex; flex-direction: column;
+  padding: 22px 12px 18px;
+  background: #121110;
+  border-right: 1px solid #26221d;
+}
+.library-sidebar nav button { font-size: 16.5px; min-height: 44px; gap: 14px; border-radius: 10px; }
+.library-sidebar nav button svg { width: 19px; height: 19px; }
+.library-sidebar nav button:hover:not([aria-current]):not(:disabled) { background: #1f1c18; }
+.library-sidebar nav button.drawer-profile { min-height: 64px; margin-bottom: 14px; padding-right: 46px; }
+.library-sidebar nav { flex: 1; height: auto; min-height: 0; }
+.library-sidebar nav button { white-space: nowrap; }
+.nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.nav-count { color: #8f857a; font: 12.5px "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+.library-sidebar nav button[aria-current] .nav-count { color: #d9a965; }
+.library-sidebar nav button.nav-collection { min-height: 38px; font-size: 15px; padding-left: 26px; color: #ddd3c5; }
+.library-sidebar nav button.nav-collection svg { width: 17px; height: 17px; color: #c9a77b; }
+.library .sidebar-toggle { position: absolute; top: 33px; right: 10px; width: 40px; height: 40px; z-index: 1; color: #d9b486; }
+.library .sidebar-toggle:hover { background: #1f1c18; }
+/* Folded: only the icons, each named on hover. */
+.library-sidebar[data-rail] { width: 76px; padding-inline: 10px; }
+.library-sidebar[data-rail] .sidebar-toggle { position: static; display: grid; place-items: center; margin: 0 auto 6px; }
+.library-sidebar[data-rail] :is(.nav-label, .nav-count, .drawer-profile-name) { display: none; }
+.library-sidebar[data-rail] nav button { justify-content: center; padding-inline: 0; }
+.library-sidebar[data-rail] nav button.drawer-profile { min-height: 56px; padding: 0; }
+.library-sidebar[data-rail] nav button.nav-collection { padding-left: 0; }
+.library-sidebar[data-rail] nav button[data-end]::before, .library-sidebar[data-rail] nav button.drawer-profile::after { left: 6px; right: 6px; }
+.library-sidebar .drawer-profile .profile-avatar { width: 46px; height: 46px; font-size: 21px; }
+.library-sidebar .drawer-profile .profile-avatar.profile-emoji { font-size: 26px; }
+.library-desktop .topbar {
+  max-width: none; margin: 0; gap: 12px;
+  min-height: 78px; padding: 12px var(--shelf-gutter) 6px;
+}
+.library-desktop .topbar h1 { font-size: 28px; margin-left: 0; }
+.library-desktop .topbar > .icon-button:first-child + h1 { margin-left: 4px; }
+.library-desktop .topbar h1 { flex: 1 1 0; min-width: max-content; }
+.library-desktop .top-search { flex: 0 1 440px; min-width: 150px; min-height: 42px; border-radius: 12px; }
+.library-desktop .top-search input { min-width: 0; }
+.top-end { flex: 1 1 0; min-width: max-content; display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+/* Full screen, on the strip on top, before the window's buttons. */
+.library .strip-full {
+  display: grid; place-items: center; width: 46px; height: 40px; min-height: 0; padding: 0;
+  background: transparent; border: 0; border-radius: 0; color: #d9b486;
+}
+.library .strip-full svg { width: 17px; height: 17px; }
+.library .strip-full:hover { background: #2a241d; }
+.library-desktop .top-search input { min-height: 40px; }
+.library-desktop .library-search svg { width: 18px; height: 18px; }
+.library .top-import {
+  display: inline-flex; align-items: center; gap: 8px; flex: none;
+  min-height: 42px; padding: 0 16px; border-radius: 12px;
+  background: #e5c390; border-color: #e5c390; color: #231f18; font-weight: 600;
+}
+.library .top-import svg { width: 18px; height: 18px; }
+/* A narrow window: only the icon, so nothing on the bar overlaps. */
+@media (max-width: 900px) {
+  .library .top-import { padding: 0; width: 42px; justify-content: center; }
+  .library .top-import span { display: none; }
+  .library-desktop .top-search { min-width: 120px; }
+}
+.library .top-import:hover:not(:disabled) { background: #f0d3a6; border-color: #f0d3a6; }
+.library-desktop .shelf { max-width: 1500px; margin: 0; padding: 4px var(--shelf-gutter) 40px; }
+.library-desktop .filters { margin: 4px 0 22px; }
+.library-desktop button.filter:hover, .library-desktop .view-toggle:hover { background: #1d1a16; }
+/* The view beside the order, not at the far end. */
+.library-desktop .view-toggle { margin-left: 0; }
+/* More, and larger, covers per row. "Grade de 3" means the larger covers. */
+.library-desktop .books:not(.list):not(.books-three) { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 28px 22px; }
+.library-desktop .books.books-three:not(.books-row) { grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 32px 26px; }
+.library-desktop .books.books-three:not(.books-row) .book-info { min-height: 82px; padding: 10px 26px 9px 11px; }
+.library-desktop .books.books-three:not(.books-row) .book strong { font-size: 17px; }
+.library-desktop .books.books-three:not(.books-row) .book em { font-size: 13px; }
+.library-desktop .books.books-three.books-row { grid-auto-columns: 168px; gap: 20px; }
+.library-desktop .books-shelf[data-small] .books.books-three.books-row { grid-auto-columns: 124px; gap: 14px; }
+.library-desktop .books-row { padding-bottom: 8px; }
+.library-desktop .books-row::-webkit-scrollbar { display: block; height: 10px; }
+.library-desktop .books.list:not(.books-column) { grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); column-gap: 40px; }
+html[data-desktop] .books:not(.list) article { transition: transform .18s ease; }
+html[data-desktop] .books:not(.list) article:hover { transform: translateY(-4px); }
+html[data-desktop] .books:not(.list) article:hover::before { background: linear-gradient(160deg, #282119, #1a1713 80%); }
+html[data-desktop] .books:not(.list) article:hover .book :is(img, .placeholder) { box-shadow: 0 10px 26px #000c; }
+html[data-desktop] .list article:hover { background: #0f0e0d; }
+html[data-desktop] .books .edit:hover { color: #f2be70; }
+/* Configurações: Leitura on the left, the rest on the right. */
+.library-desktop .settings { max-width: 760px; margin: 6px 0 0; }
+.library-desktop .settings-main {
+  max-width: 1120px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 30px;
+  align-items: start; grid-auto-flow: dense;
+}
+.library-desktop .settings-main section { grid-column: 2; margin: 0; }
+.library-desktop .settings-main section.settings-reading { grid-column: 1; grid-row: 1 / span 5; }
+html[data-desktop] .library .settings-link:hover:not(:disabled) { background: #1c1915; }
+html[data-desktop] .library .settings-link:not(button):hover { background: none; }
+.library-desktop .appearance-presets { margin: 0; max-width: 760px; }
+@media (max-width: 980px) {
+  .library-desktop .settings-main { grid-template-columns: minmax(0, 1fr); max-width: 760px; }
+  .library-desktop .settings-main section, .library-desktop .settings-main section.settings-reading { grid-column: 1; grid-row: auto; }
+}
+/* A narrower window folds the sidebar by itself. */
+@media (max-width: 1080px) {
+  .library-sidebar { width: 76px; padding-inline: 10px; }
+  .library .sidebar-toggle { display: none; }
+  .library-sidebar :is(.nav-label, .nav-count, .drawer-profile-name) { display: none; }
+  .library-sidebar nav button { justify-content: center; padding-inline: 0; }
+  .library-sidebar nav button.drawer-profile { min-height: 56px; padding: 0; }
+  .library-sidebar nav button.nav-collection { padding-left: 0; }
+  .library-desktop { --shelf-gutter: 24px; }
+}
+@media (max-width: 760px) {
+  .library-desktop .top-search { flex-basis: 220px; }
+  .library .top-import { padding-inline: 12px; }
+}
+.book-panel {
+  grid-column: 3; grid-row: 1 / span 2;
+  position: sticky; top: 0; height: 100dvh; overflow: hidden;
+  background: #0b0a09; border-left: 1px solid #26221d;
+}
+.book-panel .book-page-glow { opacity: .3; }
+.book-panel .book-page-bar { padding: 10px 12px; }
+.book-panel .book-page-body { gap: 22px; padding: 54px 20px 32px; }
+.book-panel .book-page-body > * { width: 100%; }
+.book-panel .book-page-cover { width: min(180px, 62%); }
+.book-panel .book-page-hero h2 { margin-top: 18px; font-size: 22px; }
+.book-panel .book-page-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.library-desktop .books article[data-focused] .book :is(img, .placeholder) { outline: 2px solid #e5b66e; outline-offset: 3px; }
+.library-desktop .books.list article[data-focused] { background: #15120e; }
+.library-desktop.with-panel .books .edit { visibility: hidden; }
+/* The book's page on a wide window: the cover and the title on the left,
+   the rest beside them. */
+@media (min-width: 900px) {
+  html[data-desktop] dialog.book-page .book-page-body {
+    grid-template-columns: 320px minmax(0, 600px); justify-content: center; align-items: start;
+    gap: 28px 64px; padding: 76px 48px 48px;
+  }
+  html[data-desktop] dialog.book-page .book-page-body > * { width: auto; justify-self: stretch; grid-column: 2; }
+  html[data-desktop] dialog.book-page .book-page-body > .book-page-hero { grid-column: 1; grid-row: 1 / span 12; position: sticky; top: 0; }
+  html[data-desktop] dialog.book-page .book-page-cover { width: 260px; }
+  html[data-desktop] dialog.book-page .book-page-glow { height: 90%; }
+}
+/* Bars that stay at the top reach only the right edge, not over the sidebar. */
+.library-desktop .selection-bar, .library-desktop .collection-topbar { clip-path: inset(0 -100vmax 0 0); }
+
+/* Windows: the frameless window's buttons, in the top right corner of the
+   library, the profiles and the welcome (over their pages and panels). */
+.top-window { position: fixed; top: 0; right: 0; z-index: 1000; }
+:is(.top-window, .window-strip) .ribbon-window { display: flex; height: 40px; }
+:is(.top-window, .window-strip) .ribbon-window button {
+  display: grid; place-items: center; width: 46px; height: 40px; min-height: 0; padding: 0;
+  background: transparent; border: 0; border-radius: 0; color: #cfc3b2;
+}
+:is(.top-window, .window-strip) .ribbon-window button:hover { background: #2a241d; }
+:is(.top-window, .window-strip) .ribbon-window .ribbon-close:hover { background: #c42b1c; color: #fff; }
+:is(.top-window, .window-strip) svg { width: 15px; height: 15px; }
+/* Windows, the library: a strip of its own on top, beside the sidebar (which
+   still reaches the top), with the window's buttons, and under it a thin gold
+   line; the library starts below it (pedido do Carlos, 18/12/2026). */
+.library-desktop { grid-template-rows: auto auto 1fr; }
+.library-desktop .library-sidebar { grid-row: 1 / span 3; }
+.library-desktop .window-strip {
+  grid-column: 2 / -1; grid-row: 1;
+  position: sticky; top: 0; z-index: 20;
+  display: flex; justify-content: flex-end; height: 41px;
+  background: #000;
+}
+.library-desktop .book-panel { grid-row: 2 / span 2; top: 41px; height: calc(100dvh - 41px); }
+.library-desktop .selection-bar { top: 41px; }
+/* The gold line: half a pixel (thinner than a border can be). */
+.library-desktop .window-strip::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px;
+  background: #dfa855a6; transform: scaleY(.5); transform-origin: bottom; pointer-events: none;
+}

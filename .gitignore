@@ -9,3 +9,4 @@ engine/openreadera/
 engine/build-*/
 engine/zig/
 docs/evidencias/
+src-tauri/google-desktop.env

@@ -208,6 +208,16 @@ fn locate_program(variable: &str, program: &str) -> PathBuf {
         return dir.join(format!("lib{program}.so"));
     }
     let name = if cfg!(windows) { format!("{program}.exe") } else { program.to_string() };
+    // Development builds on Windows use the engines from engine/windows
+    // (engine/build-windows.ps1); the installer puts them beside the app.
+    #[cfg(all(windows, debug_assertions))]
+    {
+        let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../engine/windows/{program}-x86_64-pc-windows-msvc.exe"));
+        let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join(&name)));
+        if dev.is_file() && !beside.as_deref().is_some_and(Path::is_file) {
+            return dev;
+        }
+    }
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|dir| dir.join(&name)))
@@ -756,7 +766,7 @@ pub async fn era_legacy_ratio(app: AppHandle, book_id: String, cfi: String) -> R
     blocking(app, move |_, library| legacy::ratio(&library.book_file(&book_id)?, &cfi)).await
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

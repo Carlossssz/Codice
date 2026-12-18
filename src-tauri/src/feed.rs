@@ -115,7 +115,8 @@ fn weigh(library: &Library, account: &str, folder: Option<&str>, id: &str, chang
         return Ok(false);
     }
     // Another profile's data does not concern the profile in use.
-    if kind != "book" && file["appProperties"]["profile"].as_str().map(String::from) != library.profiles()?.drive_mark() {
+    // (The categories are every profile's: their file has no mark.)
+    if kind != "book" && kind != "categories" && file["appProperties"]["profile"].as_str().map(String::from) != library.profiles()?.drive_mark() {
         return Ok(false);
     }
     let hidden = match (kind, sha) {
@@ -124,7 +125,7 @@ fn weigh(library: &Library, account: &str, folder: Option<&str>, id: &str, chang
             return Ok(!linked);
         }
         ("details" | "state" | "items" | "sessions", Some(sha)) => format!("{sha}.{kind}"),
-        ("colors" | "collections", _) => kind.to_string(),
+        ("colors" | "collections" | "categories", _) => kind.to_string(),
         _ => return Ok(false),
     };
     // A hidden file: unless it has the content this device wrote or read.

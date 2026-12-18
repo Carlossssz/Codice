@@ -17,7 +17,7 @@ use super::protocol::{self, Fields, Value};
 use super::{Chapter, Layout, Link, PageText, SearchHit};
 use crate::library::Result;
 use std::collections::{HashMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const DOC_FORMAT_PDF: u32 = 3;
 const LINK_PAGE: u16 = 1;
@@ -40,9 +40,9 @@ const FONT_SERIF: [u32; 4] = [128, 129, 130, 131];
 const FONT_MONO: [u32; 4] = [132, 133, 134, 135];
 
 /// The first existing file of each style (regular, italic, bold, bold italic).
-fn font_pairs(dir: &Path, keys: [u32; 4], styles: [&[&str]; 4], out: &mut Vec<Value>) {
+fn font_pairs(dirs: &[PathBuf], keys: [u32; 4], styles: [&[&str]; 4], out: &mut Vec<Value>) {
     for (key, names) in keys.into_iter().zip(styles) {
-        if let Some(path) = names.iter().map(|name| dir.join(name)).find(|path| path.is_file()) {
+        if let Some(path) = names.iter().flat_map(|name| dirs.iter().map(move |dir| dir.join(name))).find(|path| path.is_file()) {
             out.push(Value::Int(key));
             out.push(Value::text(&path.to_string_lossy()));
         }
@@ -50,25 +50,30 @@ fn font_pairs(dir: &Path, keys: [u32; 4], styles: [&[&str]; 4], out: &mut Vec<Va
 }
 
 fn font_config() -> Vec<Value> {
-    let dir = Path::new("/system/fonts");
+    // Android's fonts; on Windows, its own (Arial, Times New Roman, Courier New).
+    let mut dirs = vec![PathBuf::from("/system/fonts")];
+    if let Some(windows) = std::env::var_os("WINDIR") {
+        dirs.push(PathBuf::from(windows).join("Fonts"));
+    }
+    let dir = dirs.as_slice();
     let mut out = Vec::new();
     font_pairs(dir, FONT_SANS, [
-        &["Roboto-Regular.ttf", "DroidSans.ttf", "Roboto.ttf"],
-        &["Roboto-Italic.ttf", "Roboto-Regular.ttf", "DroidSans.ttf", "Roboto.ttf"],
-        &["Roboto-Bold.ttf", "DroidSans-Bold.ttf", "Roboto-Regular.ttf", "Roboto.ttf"],
-        &["Roboto-BoldItalic.ttf", "Roboto-Bold.ttf", "DroidSans-Bold.ttf", "Roboto.ttf"],
+        &["Roboto-Regular.ttf", "DroidSans.ttf", "Roboto.ttf", "arial.ttf"],
+        &["Roboto-Italic.ttf", "Roboto-Regular.ttf", "DroidSans.ttf", "Roboto.ttf", "ariali.ttf"],
+        &["Roboto-Bold.ttf", "DroidSans-Bold.ttf", "Roboto-Regular.ttf", "Roboto.ttf", "arialbd.ttf"],
+        &["Roboto-BoldItalic.ttf", "Roboto-Bold.ttf", "DroidSans-Bold.ttf", "Roboto.ttf", "arialbi.ttf"],
     ], &mut out);
     font_pairs(dir, FONT_SERIF, [
-        &["NotoSerif-Regular.ttf", "DroidSerif-Regular.ttf"],
-        &["NotoSerif-Italic.ttf", "DroidSerif-Italic.ttf", "NotoSerif-Regular.ttf"],
-        &["NotoSerif-Bold.ttf", "DroidSerif-Bold.ttf", "NotoSerif-Regular.ttf"],
-        &["NotoSerif-BoldItalic.ttf", "DroidSerif-BoldItalic.ttf", "NotoSerif-Bold.ttf"],
+        &["NotoSerif-Regular.ttf", "DroidSerif-Regular.ttf", "times.ttf"],
+        &["NotoSerif-Italic.ttf", "DroidSerif-Italic.ttf", "NotoSerif-Regular.ttf", "timesi.ttf"],
+        &["NotoSerif-Bold.ttf", "DroidSerif-Bold.ttf", "NotoSerif-Regular.ttf", "timesbd.ttf"],
+        &["NotoSerif-BoldItalic.ttf", "DroidSerif-BoldItalic.ttf", "NotoSerif-Bold.ttf", "timesbi.ttf"],
     ], &mut out);
     font_pairs(dir, FONT_MONO, [
-        &["DroidSansMono.ttf", "CutiveMono.ttf"],
-        &["DroidSansMono.ttf", "CutiveMono.ttf"],
-        &["DroidSansMono.ttf", "CutiveMono.ttf"],
-        &["DroidSansMono.ttf", "CutiveMono.ttf"],
+        &["DroidSansMono.ttf", "CutiveMono.ttf", "cour.ttf"],
+        &["DroidSansMono.ttf", "CutiveMono.ttf", "couri.ttf"],
+        &["DroidSansMono.ttf", "CutiveMono.ttf", "courbd.ttf"],
+        &["DroidSansMono.ttf", "CutiveMono.ttf", "courbi.ttf"],
     ], &mut out);
     out
 }

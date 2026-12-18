@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import { isDesktop } from "../platform";
+import { WindowButtons } from "../reader/Ribbon";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { Icon } from "./Icon";
 import { AvatarCropper } from "./AvatarCropper";
@@ -184,14 +186,14 @@ export function ProfilesPage({ current = null, onClose, onBeforeSwitch, onChange
   }
 
   if (picture) {
-    return <div className="profiles" role="dialog" aria-modal="true" aria-label="Ajustar imagem do perfil">
+    return <div className="profiles" data-tauri-drag-region={isDesktop || undefined} role="dialog" aria-modal="true" aria-label="Ajustar imagem do perfil">
       <AvatarCropper picture={picture} onCancel={() => setPicture(null)} onDone={chosen => { setIcon(chosen); setPicture(null); }}/>
     </div>;
   }
 
   if (shown.kind === "delete") {
     const profile = shown.profile;
-    return <div className="profiles" role="dialog" aria-modal="true" aria-labelledby="profiles-title">
+    return <div className="profiles" data-tauri-drag-region={isDesktop || undefined} role="dialog" aria-modal="true" aria-labelledby="profiles-title">
       <header className="profiles-bar">
         <button className="profiles-icon-button" aria-label="Voltar" disabled={busy} onClick={() => back.current()}><Icon name="back"/></button>
       </header>
@@ -213,7 +215,7 @@ export function ProfilesPage({ current = null, onClose, onBeforeSwitch, onChange
   if (shown.kind === "edit") {
     const profile = shown.profile;
     const isCurrent = !!profile && profile.id === current?.id;
-    return <div className="profiles" role="dialog" aria-modal="true" aria-labelledby="profiles-title">
+    return <div className="profiles" data-tauri-drag-region={isDesktop || undefined} role="dialog" aria-modal="true" aria-labelledby="profiles-title">
       <header className="profiles-bar">
         {!firstProfile && <button className="profiles-icon-button" aria-label="Voltar" disabled={busy} onClick={() => back.current()}><Icon name="back"/></button>}
         <h1 id="profiles-title">{profile ? "Editar perfil" : firstProfile ? "Crie seu perfil" : "Novo perfil"}</h1>
@@ -256,7 +258,9 @@ export function ProfilesPage({ current = null, onClose, onBeforeSwitch, onChange
     </div>;
   }
 
-  return <div className="profiles" role="dialog" aria-modal="true" aria-labelledby="profiles-title">
+    {/* Windows, before a profile is open: the frameless window's buttons. */}
+    {isDesktop && !current && <div className="top-window"><WindowButtons/></div>}
+  return <div className="profiles" data-tauri-drag-region={isDesktop || undefined} role="dialog" aria-modal="true" aria-labelledby="profiles-title">
     <header className="profiles-bar">
       {onClose && <button className="profiles-icon-button" aria-label="Voltar" disabled={!!switching} onClick={() => back.current()}><Icon name="back"/></button>}
     </header>

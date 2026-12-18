@@ -1,0 +1,15 @@
+{
+  "bundle": {
+    "externalBin": ["../engine/windows/eraepub", "../engine/windows/erapdf"],
+    "fileAssociations": [
+      { "ext": ["epub"], "name": "Livro EPUB", "description": "Livro EPUB", "mimeType": "application/epub+zip", "role": "Viewer" },
+      { "ext": ["pdf"], "name": "Documento PDF (Códice)", "description": "Documento PDF", "mimeType": "application/pdf", "role": "Viewer" }
+    ],
+    "windows": {
+      "nsis": {
+        "languages": ["PortugueseBR"],
+        "installMode": "currentUser"
+      }
+    }
+  }
+}

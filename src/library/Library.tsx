@@ -1,11 +1,12 @@
 import { profileStorage } from "./profileStorage";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Fragment, lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { Book } from "./catalog";
 import { Choice, Picker } from "../Choice";
 import { isTauri } from "@tauri-apps/api/core";
 import { autoExport } from "./cloud";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import { CollectionBar, CollectionTiles, listCollections, type Collection } from "./Collections";
+import { categoryKind, CategoryRows, listCategories, type Category } from "./Categories";
 import { BookPage } from "./BookPage";
 import { openingAnimation, setOpeningAnimation } from "../reader/portalSetting";
 import { useKeepAwakeChoice } from "../reader/keepAwake";
@@ -22,8 +23,12 @@ import { PullToRefresh } from "./PullToRefresh";
 import { bookFilesAvailable, collectionRequests, refreshWidgets, shareBooks, sendAppToBackground, widgetsAvailable } from "./android";
 import { checkForUpdate, installUpdate, UpdateDialog, updatesAvailable, updateSummary, useAppUpdate, useInstalledVersion } from "./UpdateDialog";
 import { watchForUpdates } from "./updates";
+import { isDesktop, useFullscreen, useWindowSize } from "../platform";
+import { WindowButtons } from "../reader/Ribbon";
 
 const separateKey = "codice.separateRemote";
+/** Windows: the sidebar folded to its icons, or open (the default). */
+const railKey = "codice.sidebarRail";
 /** Whether books only in Google Drive come last, grey, under their own
  * marker (the default), or mixed with the others. Kept on the device. */
 // Ordered by collection, Recentes and Todos os livros sit in one block that
@@ -43,7 +48,7 @@ const AppearancePresets = lazy(() => import("../reader/AppearancePresets").then(
 
 const sections = [
   ["Biblioteca", "library"], ["Favoritos", "heart"], ["Para ler", "bookmark"], ["Lidos", "check"],
-  ["Autores", "person"], ["Coleções", "folder"], ["Tempo de leitura", "clock"], ["Configurações", "settings"],
+  ["Autores", "person"], ["Coleções", "folder"], ["Categorias", "tag"], ["Tempo de leitura", "clock"], ["Configurações", "settings"],
 ] as const;
 type Section = typeof sections[number][0];
 const readingStatuses = ["Para ler", "Em leitura", "Lidos"] as const;
@@ -160,8 +165,21 @@ export default function Library({ books, importing, opening, status, onImport, o
   });
   const [group, setGroup] = useState("");
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  // Filtrar por categoria, apart from the other filter ("" = every book).
+  const [categoryFilter, setCategoryFilter] = useState("");
   const [selected, setSelected] = useState("");
   const [actions, setActions] = useState<Book | null>(null);
+  // Windows: the book shown in the right panel, and the sidebar folded to its icons.
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [fullscreen, switchFullscreen] = useFullscreen();
+  // Windows: "Grade de 3" is not offered; a choice saved before shows as "Grade".
+  const viewMode = isDesktop && view.mode === "gridThree" ? "grid" : view.mode;
+  const [railed, setRailed] = useState(() => { try { return profileStorage.getItem(railKey) === "on"; } catch { return false; } });
+  function fold(on: boolean) {
+    setRailed(on);
+    try { profileStorage.setItem(railKey, on ? "on" : "off"); } catch { /* stays for this session */ }
+  }
   // The books chosen with a long press, to share or remove their downloads
   // together; null outside the selection.
   const [picked, setPicked] = useState<Set<string> | null>(null);
@@ -169,6 +187,8 @@ export default function Library({ books, importing, opening, status, onImport, o
   const [collectionHeader, setCollectionHeader] = useState<HTMLElement | null>(null);
   const [removing, setRemoving] = useState<"" | "ask" | "busy">("");
   const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
+  // Windows: the last click on a book, to open it on a quick second one.
+  const lastClick = useRef<{ id: string; at: number } | null>(null);
   const pickedBooks = picked ? books.filter(book => picked.has(book.id)) : [];
   const shareable = pickedBooks.filter(book => book.downloaded);
   const removable = pickedBooks.filter(book => book.downloaded && book.onDrive);
@@ -230,7 +250,11 @@ export default function Library({ books, importing, opening, status, onImport, o
     },
     onPointerUp: () => { if (press.current && !press.current.fired) { clearTimeout(press.current.timer); press.current = null; } },
     onPointerCancel: () => { if (press.current && !press.current.fired) { clearTimeout(press.current.timer); press.current = null; } },
-    onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); if (!picked) startPicking(book); },
+    onContextMenu: (e: React.MouseEvent) => {
+      e.preventDefault();
+      // Windows: the right button goes on choosing books once it started.
+      if (!picked) startPicking(book); else if (isDesktop) toggle(book);
+    },
   });
   async function shareChosen() {
     if (!shareable.length) { onNotice("Baixe os livros antes de compartilhar."); return; }
@@ -264,8 +288,30 @@ export default function Library({ books, importing, opening, status, onImport, o
     window.addEventListener("codice-collections", load);
     return () => window.removeEventListener("codice-collections", load);
   }, []);
+  const refreshCategories = async () => {
+    if (!isTauri()) return;
+    setCategories(await listCategories());
+  };
+  useEffect(() => {
+    const load = () => void refreshCategories().catch(cause => setError(String(cause)));
+    load();
+    // Categories changed on another device and came with a sync.
+    window.addEventListener("codice-categories", load);
+    return () => window.removeEventListener("codice-categories", load);
+  }, []);
   const openCollection = section === "Coleções" ? collections.find(c => c.id === selected) : undefined;
+  const openCategory = section === "Categorias" ? categories.find(c => c.id === selected) : undefined;
+  // An open collection or category: the same bar on top, with its books.
+  const openGroup = openCollection ?? openCategory;
   const collectionTiles = section === "Coleções" && !openCollection;
+  const categoryRows = section === "Categorias" && !openCategory;
+  const groupList = collectionTiles || categoryRows;
+  const filterCategory = categoryFilter ? categories.find(c => c.id === categoryFilter) : undefined;
+  // Filtrar por categoria: apart from "Filtrar livros"; only its icon while none is chosen.
+  const categoryChoice = section !== "Categorias" && categories.length > 0 && <Choice label="Filtrar por categoria" value={filterCategory ? categoryFilter : ""}
+    options={[{ value: "", label: "Todas as categorias", compactLabel: "" }, ...categories.map(category => ({ value: category.id, label: category.name }))]}
+    onChange={setCategoryFilter} icon={<Icon name="tag"/>} compact/>;
+  const emptyGroup = !!openGroup && !books.some(book => openGroup.books.includes(book.id));
   const statusOf = (book: Book): ReadingStatus => details[book.id]?.status ??
     (details[book.id]?.progress === 100 ? "Lidos" : book.cfi ? "Em leitura" : "Para ler");
   const authorOf = (book: Book) => book.author || "Autoria desconhecida";
@@ -278,6 +324,8 @@ export default function Library({ books, importing, opening, status, onImport, o
     if (section === "Favoritos" && !details[book.id]?.favorite) return false;
     if ((section === "Para ler" || section === "Lidos") && statusOf(book) !== section) return false;
     if (section === "Coleções" && !members?.includes(book.id)) return false;
+    if (section === "Categorias" && !openCategory?.books.includes(book.id)) return false;
+    if (filterCategory && !filterCategory.books.includes(book.id)) return false;
     if (grouping && (!groupOf(book) || (group && groupOf(book) !== group))) return false;
     if (filter === "Baixados") return book.downloaded;
     if (filter === "Não baixados") return !book.downloaded;
@@ -315,24 +363,37 @@ export default function Library({ books, importing, opening, status, onImport, o
   const separate = separated && !byCollection && !byAuthor;
   const shelfView = (shelf: typeof shelves[number]) => <section key={shelf.key} className="books-shelf" data-small={shelf.small || undefined} aria-label={shelf.name}>
     <h2 className="books-divider"><Icon name={shelf.icon}/>{shelf.name} <span>{shelf.books.length}</span></h2>
-    <div className={view.mode === "list" ? "books list books-column" : "books books-three books-row"}>{shelf.books.map(card)}</div>
+    <div className={viewMode === "list" ? "books list books-column" : "books books-three books-row"}>{shelf.books.map(card)}</div>
   </section>;
   const local = separate ? filtered.filter(book => book.downloaded) : filtered;
   const remote = separate ? filtered.filter(book => !book.downloaded) : [];
   const groups = [...new Set(filtered.map(groupOf))].sort((a, b) => a.localeCompare(b, "pt"));
-  const shelfClass = view.mode === "list" ? "books list" : view.mode === "gridThree" ? "books books-three" : "books";
+  const shelfClass = viewMode === "list" ? "books list" : viewMode === "gridThree" ? "books books-three" : "books";
   const card = (book: Book) => {
     const progress = details[book.id]?.progress;
     const read = statusOf(book) === "Lidos";
     const loading = downloads[book.id];
     const chosen = picked?.has(book.id);
-    return <article key={book.id} data-picked={chosen || undefined}>
+    return <article key={book.id} data-picked={chosen || undefined} data-focused={(showPanel && focusBook?.id === book.id) || undefined}>
       <button className="book" disabled={opening} data-preview={(separate && !book.downloaded) || undefined} aria-pressed={picked ? !!chosen : undefined}
         {...longPress(book)}
-        aria-label={book.downloaded ? undefined : book.title + (loading == null ? ", no Google Drive, toque para baixar" : ", baixando " + loading + "%")} onClick={() => {
+        aria-label={book.downloaded ? undefined : book.title + (loading == null ? ", no Google Drive, toque para baixar" : ", baixando " + loading + "%")} onClick={e => {
           if (press.current?.fired) { press.current = null; return; }
-          if (picked) toggle(book); else onOpen(book);
-        }}>
+          // Windows: Ctrl or Shift and a click choose books, as in the Explorer.
+          if (isDesktop && (e.ctrlKey || e.shiftKey || e.metaKey)) { if (picked) toggle(book); else setPicked(new Set([book.id])); return; }
+          if (picked) toggle(book);
+          // One click shows the book beside the list, another on it hides it.
+          else if (wideWindow) {
+            // A second click soon after (300 ms, shorter than Windows' own
+            // double click) opens the book; otherwise the panel opens or closes.
+            const last = lastClick.current;
+            if (last?.id === book.id && e.timeStamp - last.at < 300) { lastClick.current = null; onOpen(book); return; }
+            lastClick.current = { id: book.id, at: e.timeStamp };
+            setFocusId(focusBook?.id === book.id ? null : book.id);
+          }
+          else onOpen(book);
+        }}
+        onKeyDown={e => { if (e.key === "Enter" && !picked && wideWindow) { e.preventDefault(); onOpen(book); } }}>
         {picked && <span className="book-check" aria-hidden="true">{chosen && <Icon name="tick"/>}</span>}
         {book.cover ? <img alt="" src={book.cover} loading="lazy"/> :
           <span className="placeholder" aria-hidden="true">{book.title.slice(0, 1)}</span>}
@@ -355,6 +416,32 @@ export default function Library({ books, importing, opening, status, onImport, o
       </div>}
     </article>;
   };
+  // Counts beside the sections on the Windows sidebar.
+  const counts: Partial<Record<Section, number>> = {
+    "Biblioteca": books.length,
+    "Favoritos": books.filter(book => details[book.id]?.favorite).length,
+    "Para ler": books.filter(book => statusOf(book) === "Para ler").length,
+    "Lidos": books.filter(book => statusOf(book) === "Lidos").length,
+  };
+  // What the book's page needs, for the sheet and for the Windows panel.
+  const pageProps = (book: Book) => ({
+    book, favorite: !!details[book.id]?.favorite, status: statusOf(book), progress: details[book.id]?.progress,
+    collections, refreshCollections, categories, refreshCategories, onRead: () => onOpen(book), onEdit: () => onEdit(book), onNotice,
+    onFavorite: () => { changeDetails(book.id, { favorite: !details[book.id]?.favorite }); },
+    onStatus: (status: ReadingStatus) => { changeDetails(book.id, { status }); },
+    onRemoveDownload: () => onRemoveDownload(book),
+    canExport: !!account && !autoExporting,
+    onExport: async () => { await onExport([book.id]); },
+    onDelete: async () => {
+      await onDelete(book);
+      const localBooks = { ...loadLibrary().books };
+      delete localBooks[book.id];
+      updateLibrary({ books: localBooks });
+      setDetails(localBooks);
+      setCollections(current => current.map(collection => ({ ...collection, books: collection.books.filter(id => id !== book.id) })));
+      void refreshCategories().catch(() => undefined);
+    },
+  });
   function changeView(next: typeof view) {
     try { updateLibrary({ view: next }); setView(next); setError(""); }
     catch (e) { setError(String(e)); }
@@ -368,7 +455,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     } catch (e) { setError(String(e)); return false; }
   }
   function navigate(next: Section) {
-    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showNudgeSettings(false); setFontNotice(""); setSection(next); setGroup(""); setSelected(""); search(""); setFilter("Todos"); setPicked(null); drawer.current?.close();
+    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showNudgeSettings(false); setFontNotice(""); setSection(next); setGroup(""); setSelected(""); search(""); setFilter("Todos"); setCategoryFilter(""); setPicked(null); drawer.current?.close();
   }
   // Android's back steps back toward the Biblioteca: first an open sheet or
   // menu, then a page inside Configurações, an author or a collection, then
@@ -385,7 +472,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     else if (showingAccount) showAccountSettings(false);
     else if (showingNudge) showNudgeSettings(false);
     else if (group) setGroup("");
-    else if (openCollection) setSelected("");
+    else if (openGroup) setSelected("");
     else if (section !== "Biblioteca") navigate("Biblioteca");
     else sendAppToBackground();
   };
@@ -414,6 +501,17 @@ export default function Library({ books, importing, opening, status, onImport, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readerPage]);
   const subpageOpen = appearanceSettings || showingFonts || showingAccount || showingNudge;
+  // Windows: the sections stay on a sidebar, and the search and "Importar
+  // livro" go up to the top bar. Not over a book (Configurações from the reader).
+  const sidebar = isDesktop && !onReturnToReader;
+  const searchable = !showingAppearance && !showingSettings && section !== "Tempo de leitura" && !groupList;
+  // Beside the books, on a window wide enough, the page of the book chosen
+  // with a click (at first the last one opened); a double click opens it.
+  const windowSize = useWindowSize();
+  const listing = sidebar && searchable && !(grouping && !group);
+  const wideWindow = listing && windowSize.width >= 900;
+  const focusBook = wideWindow ? filtered.find(book => book.id === focusId) : undefined;
+  const showPanel = !!focusBook;
   function closeSubpage() {
     showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showNudgeSettings(false); setFontNotice("");
   }
@@ -430,10 +528,18 @@ export default function Library({ books, importing, opening, status, onImport, o
     return () => { void registration.then(listener => listener.unregister()).catch(() => undefined); };
   }, [handlesBack, onReturnToReader]);
   return (
-    <div className="library" onDragOver={e => e.preventDefault()} onDrop={e => {
+    <div className={sidebar ? "library library-desktop" + (showPanel ? " with-panel" : "") : "library"} onDragOver={e => e.preventDefault()} onDrop={e => {
       e.preventDefault();
       if (!importing && !onReturnToReader) onImport(Array.from(e.dataTransfer.files));
     }}>
+      {/* Windows: the window has no frame of its own. Beside the sidebar, a
+          strip of its own on top, with the window's buttons and full screen (it moves the
+          window); over a book, the buttons in the corner. */}
+      {sidebar ? <div className="window-strip" data-tauri-drag-region>
+        <button type="button" className="strip-full" aria-label={fullscreen ? "Sair da tela cheia" : "Tela cheia"} title={(fullscreen ? "Sair da tela cheia" : "Tela cheia") + " (F11)"}
+          aria-pressed={fullscreen} onClick={switchFullscreen}><Icon name={fullscreen ? "shrink" : "expand"}/></button>
+        <WindowButtons/></div>
+        : isDesktop && <div className="top-window"><WindowButtons/></div>}
       {picked ? <header className="topbar selection-bar">
         <button className="icon-button" aria-label="Cancelar seleção" onClick={() => setPicked(null)}><Icon name="close"/></button>
         <h1>{picked.size === 1 ? "1 selecionado" : picked.size + " selecionados"}</h1>
@@ -446,26 +552,31 @@ export default function Library({ books, importing, opening, status, onImport, o
           onClick={() => setExporting("ask")}><Icon name="cloudUp"/></button>}
         {removable.length > 0 && <button className={"icon-button" + (bookFilesAvailable() || filtered.length > 0 || exportable.length > 0 ? "" : " top-actions")} aria-label="Remover download"
           onClick={() => setRemoving("ask")}><Icon name="cloudOff"/></button>}
-      </header> : openCollection && !showingSettings ? <header className="topbar collection-topbar" ref={setCollectionHeader}/> :
-      <header className="topbar">
-        <button className="icon-button" aria-label={onReturnToReader && !(readerPage === "settings" && subpageOpen) ? "Voltar ao livro" : appearanceSettings || showingFonts || showingAccount || showingNudge ? "Voltar às configurações" :
-          showingSettings ? "Voltar à biblioteca" : "Abrir menu lateral"}
+      </header> : openGroup && !showingSettings ? <header className="topbar collection-topbar" ref={setCollectionHeader}/> :
+      <header className="topbar" data-tauri-drag-region={isDesktop || undefined}>
+        {!(sidebar && !subpageOpen && section === "Biblioteca") && <button className="icon-button" aria-label={onReturnToReader && !(readerPage === "settings" && subpageOpen) ? "Voltar ao livro" : appearanceSettings || showingFonts || showingAccount || showingNudge ? "Voltar às configurações" :
+          sidebar && group ? "Voltar a " + section : showingSettings || sidebar ? "Voltar à biblioteca" : "Abrir menu lateral"}
           onClick={() => {
             if (onReturnToReader) readerBack.current();
             else if (appearanceSettings) showAppearanceSettings(false);
             else if (showingFonts) { showFontSettings(false); setFontNotice(""); }
             else if (showingAccount) showAccountSettings(false);
             else if (showingNudge) showNudgeSettings(false);
-            else if (showingSettings) navigate("Biblioteca");
+            else if (sidebar && group) setGroup("");
+            else if (showingSettings || sidebar) navigate("Biblioteca");
             else drawer.current?.showModal();
           }}>
-          <Icon name={showingAppearance || showingSettings ? "back" : "menu"}/>
-        </button>
-        <h1>{showingAppearance ? "Cores" : showingFonts ? "Fontes" : showingAccount ? "Conta" : showingNudge ? "Lembrete de atenção" : section}</h1>
+          <Icon name={showingAppearance || showingSettings || sidebar ? "back" : "menu"}/>
+        </button>}
+        <h1 data-tauri-drag-region={isDesktop || undefined}>{showingAppearance ? "Cores" : showingFonts ? "Fontes" : showingAccount ? "Conta" : showingNudge ? "Lembrete de atenção" : section}</h1>
         {syncing && !showingAppearance && !showingSettings && <span className="title-sync" role="status" aria-label="Sincronizando com o Google Drive">
           <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" pathLength="100" strokeDasharray="28 100"/></svg>
         </span>}
-        {!showingAppearance && !showingSettings && section !== "Tempo de leitura" && <button className="icon-button top-actions" aria-label="Mais opções" popoverTarget="library-import"
+        {sidebar && searchable && <label className="library-search top-search"><Icon name="search"/><input type="search" aria-label="Buscar na biblioteca"
+          placeholder="Buscar na biblioteca" value={query} onChange={e => search(e.target.value)}/></label>}
+        {sidebar && <div className="top-end">
+          {!showingAppearance && !showingSettings && section !== "Tempo de leitura" && <button className="top-import" aria-label="Importar livro" title="Importar livro" disabled={importing} onClick={() => picker.current?.click()}><Icon name="import"/><span>Importar livro</span></button>}</div>}
+        {!sidebar && !showingAppearance && !showingSettings && section !== "Tempo de leitura" && <button className="icon-button top-actions" aria-label="Mais opções" popoverTarget="library-import"
           onClick={e => {
             const bounds = e.currentTarget.getBoundingClientRect();
             importMenu.current?.style.setProperty("--menu-top", bounds.bottom + "px");
@@ -483,19 +594,35 @@ export default function Library({ books, importing, opening, status, onImport, o
           onImport(Array.from(e.target.files ?? [])); e.target.value = "";
         }}/>
       </header>}
-      <dialog ref={drawer} className="library-drawer" aria-label="Seções da biblioteca"
-        onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>
-        <nav aria-label="Seções">
+      {(() => {
+        const nav = <nav aria-label="Seções">
           <button className="drawer-profile" disabled={accountBusy} aria-label={`Perfil ${profileName}: trocar, renomear ou excluir`}
             onClick={() => { drawer.current?.close(); void accountTask(onSwitchProfile); }}>
             <ProfileAvatar name={profileName} icon={profileIcon}/>
 
             <span className="drawer-profile-name">{profileName}<small>Trocar de perfil</small></span>
           </button>
-          {sections.map(([name, icon]) => <button key={name} aria-current={section === name ? "page" : undefined}
-            data-end={name === "Tempo de leitura" || undefined} onClick={() => navigate(name)}><Icon name={icon}/>{name}</button>)}
-        </nav>
-      </dialog>
+          {sections.map(([name, icon]) => <Fragment key={name}><button aria-current={section === name && !(sidebar && openCollection) ? "page" : undefined}
+            title={sidebar ? name : undefined} data-end={name === "Tempo de leitura" || undefined} onClick={() => navigate(name)}>
+            <Icon name={icon}/>{sidebar ? <span className="nav-label">{name}</span> : name}
+            {sidebar && counts[name] != null && <span className="nav-count">{counts[name]}</span>}
+          </button>
+          {/* Windows: each collection on the sidebar, under Coleções. */}
+          {sidebar && name === "Coleções" && collections.map(collection => <button key={collection.id} className="nav-collection" title={collection.name}
+            aria-current={openCollection?.id === collection.id ? "page" : undefined}
+            onClick={() => { navigate("Coleções"); setSelected(collection.id); }}>
+            <Icon name="folder"/><span className="nav-label">{collection.name}</span>
+          </button>)}
+          </Fragment>)}
+        </nav>;
+        return sidebar ? <aside className="library-sidebar" data-tauri-drag-region data-rail={railed || undefined} aria-label="Seções da biblioteca">
+            <button className="sidebar-toggle icon-button" aria-label={railed ? "Abrir o menu" : "Recolher o menu"} title={railed ? "Abrir o menu" : "Recolher o menu"}
+              aria-expanded={!railed} onClick={() => fold(!railed)}><Icon name={railed ? "sidebarOpen" : "sidebarClose"}/></button>
+            {nav}
+          </aside>
+          : <dialog ref={drawer} className="library-drawer" aria-label="Seções da biblioteca"
+            onClick={e => { if (e.target === e.currentTarget) drawer.current?.close(); }}>{nav}</dialog>;
+      })()}
       <main className="shelf">
         {showingAppearance ? <Suspense fallback={<p role="status">Carregando cores…</p>}>
           <AppearancePresets key={onReturnToReader ? "reader" : "settings"}/>
@@ -538,7 +665,7 @@ export default function Library({ books, importing, opening, status, onImport, o
                     <small>Os livros baixados continuam neste aparelho; os do Drive não são apagados</small>
                   </span>
                 </button>}
-              </> : <p className="settings-notice">A conta Google por enquanto só está disponível no Android.</p>}
+              </> : <p className="settings-notice">A conta Google não está disponível nesta versão.</p>}
             </div>
             <p className="settings-notice">Na pasta “Códice” do Drive ficam só os livros. O progresso, as citações, os marcadores e as cores das páginas são guardados numa área oculta do Drive, só do Códice, e acompanham você em outros aparelhos.</p>
           </section>
@@ -565,7 +692,7 @@ export default function Library({ books, importing, opening, status, onImport, o
             </div>
             {fontNotice && <p className="settings-notice" role="status">{fontNotice}</p>}
           </section>
-        </div> : showingSettings ? <div className="settings">
+        </div> : showingSettings ? <div className="settings settings-main">
 
           <section aria-labelledby="library-settings-account">
 
@@ -589,7 +716,7 @@ export default function Library({ books, importing, opening, status, onImport, o
               </button>
             </div>
           </section>}
-          <section aria-labelledby="library-settings-reading">
+          <section className="settings-reading" aria-labelledby="library-settings-reading">
             <h2 id="library-settings-reading">Leitura</h2>
             <div className="settings-card">
               <button className="settings-link" onClick={() => showAppearanceSettings(true)}>
@@ -621,7 +748,7 @@ export default function Library({ books, importing, opening, status, onImport, o
               {widgetsAvailable() && <button className="settings-link" role="switch" aria-checked={screenOn}
                 onClick={() => setScreenOn(!screenOn)}>
                 <span className="settings-icon"><Icon name="screenOn"/></span>
-                <span className="settings-label">+10 min de tela<small>Lendo, a tela só apaga depois de 10 min sem tocar</small></span>
+                <span className="settings-label">+10 min de tela<small>{isDesktop ? "Lendo, a tela só apaga depois de 10 min sem usar o mouse ou o teclado" : "Lendo, a tela só apaga depois de 10 min sem tocar"}</small></span>
                 <span className="settings-switch" aria-hidden="true"/>
               </button>}
             </div>
@@ -646,16 +773,27 @@ export default function Library({ books, importing, opening, status, onImport, o
           {account && <PullToRefresh onRefresh={onSync}/>}
           {openCollection && <CollectionBar books={books} collection={openCollection} close={() => setSelected("")} refresh={refreshCollections}
             header={picked ? null : collectionHeader}/>}
-          {section === "Biblioteca" && !query && <GoalCard onOpen={() => navigate("Tempo de leitura")}/>}
-          {!collectionTiles && <>
-          <label className="library-search"><Icon name="search"/><input type="search" aria-label="Buscar na biblioteca"
-            placeholder="Buscar na biblioteca" value={query} onChange={e => search(e.target.value)}/></label>
+          {openCategory && <CollectionBar books={books} collection={openCategory} close={() => setSelected("")} refresh={refreshCategories}
+            header={picked ? null : collectionHeader} kind={categoryKind}/>}
+          {section === "Biblioteca" && !query && !sidebar && <GoalCard onOpen={() => navigate("Tempo de leitura")}/>}
+          {!groupList && <>
+          {!sidebar && <div className="library-search-row">
+            <label className="library-search"><Icon name="search"/><input type="search" aria-label="Buscar na biblioteca"
+              placeholder="Buscar na biblioteca" value={query} onChange={e => search(e.target.value)}/></label>
+            {/* On the phone the filters' line has no room left: beside the search. */}
+            {categoryChoice}
+          </div>}
           <div className="filters">
             <Choice label="Filtrar livros" value={filter} options={account || books.some(book => !book.downloaded) ? driveFilters : filters} onChange={setFilter} icon={<Icon name="filter"/>} compact/>
+            {sidebar && categoryChoice}
             <Choice label="Ordenar livros" value={order} options={orders} onChange={order => changeView({ ...view, order })} icon={<Icon name="sort"/>} compact/>
-            <Picker label="Visualização" className="view-toggle" trigger={<Icon name={view.mode}/>}>
+            {/* Windows: only Grade and Lista, so a click just switches to the other (pedido do Carlos). */}
+            {isDesktop ? <button type="button" className="picker-trigger view-toggle"
+              aria-label={viewMode === "list" ? "Mostrar em grade" : "Mostrar em lista"} title={viewMode === "list" ? "Mostrar em grade" : "Mostrar em lista"}
+              onClick={() => changeView({ ...view, mode: viewMode === "list" ? "grid" : "list" })}><Icon name={viewMode}/></button> :
+            <Picker label="Visualização" className="view-toggle" trigger={<Icon name={viewMode}/>}>
               {close => <div className="view-options">
-                {viewModes.filter(({ mode }) => mode !== view.mode).map(({ mode, label, cards }) =>
+                {viewModes.filter(({ mode }) => mode !== viewMode && !(isDesktop && mode === "gridThree")).map(({ mode, label, cards }) =>
                   <button key={mode} type="button" onClick={() => { changeView({ ...view, mode }); close(); }}>
                     <span className={`view-preview view-preview-${mode}`} aria-hidden="true">
                       {Array.from({ length: cards }, (_, index) => <i key={index}/>)}
@@ -664,16 +802,17 @@ export default function Library({ books, importing, opening, status, onImport, o
                   </button>
                 )}
               </div>}
-            </Picker>
+            </Picker>}
           </div>
           </>}
           {grouping && group && <button className="group-back" onClick={() => setGroup("")}>← {section} · {group}</button>}
           {status && <p className="notice" role="status">{status}</p>}
           {collectionTiles ? <CollectionTiles books={books} items={collections} open={setSelected} refresh={refreshCollections}/> :
+          categoryRows ? <CategoryRows books={books} items={categories} open={setSelected} refresh={refreshCategories}/> :
           filtered.length === 0 ? <div className="empty">
-            <h2>{!books.length ? "Nenhum livro na biblioteca" : openCollection && !openCollection.books.length ? "Coleção vazia" : "Nenhum livro encontrado"}</h2>
+            <h2>{!books.length ? "Nenhum livro na biblioteca" : emptyGroup ? (openCategory ? "Categoria vazia" : "Coleção vazia") : "Nenhum livro encontrado"}</h2>
             {!books.length && <button disabled={importing} onClick={() => picker.current?.click()}>Importar livro</button>}
-            {books.length > 0 && openCollection && !openCollection.books.length && <p>Toque em “Adicionar livros” ou abra a página de um livro pelo ⋮.</p>}
+            {books.length > 0 && emptyGroup && <p>Toque em “Adicionar livros” ou abra a página de um livro pelo ⋮.</p>}
           </div> : grouping && !group ? <ul className="library-groups">
             {groups.map(name => <li key={name}><button onClick={() => setGroup(name)}>{name} <span>{filtered.filter(book => groupOf(book) === name).length}</span></button></li>)}
           </ul> : byAuthor ? shelves.map(shelfView) : byCollection ? <>
@@ -719,8 +858,10 @@ export default function Library({ books, importing, opening, status, onImport, o
           </div>
         </div>
       </dialog>}
+      {showPanel && focusBook && <BookPage key={"panel:" + focusBook.id} panel {...pageProps(focusBook)} onClose={() => setFocusId(null)}/>}
       {actions && <BookPage key={actions.id} book={actions} favorite={!!details[actions.id]?.favorite} status={statusOf(actions)}
         progress={details[actions.id]?.progress} collections={collections} refreshCollections={refreshCollections}
+        categories={categories} refreshCategories={refreshCategories}
         onClose={() => setActions(null)} onRead={() => onOpen(actions)} onEdit={() => onEdit(actions)} onNotice={onNotice}
         onFavorite={() => changeDetails(actions.id, { favorite: !details[actions.id]?.favorite })}
         onStatus={status => changeDetails(actions.id, { status })}
@@ -734,6 +875,7 @@ export default function Library({ books, importing, opening, status, onImport, o
           updateLibrary({ books: localBooks });
           setDetails(localBooks);
           setCollections(current => current.map(collection => ({ ...collection, books: collection.books.filter(id => id !== actions.id) })));
+          void refreshCategories().catch(() => undefined);
         }}/>}
     </div>
   );

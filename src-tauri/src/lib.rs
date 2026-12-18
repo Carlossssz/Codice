@@ -1,5 +1,8 @@
 mod archive;
+mod categories;
 mod collections;
+mod desktop;
+mod google_desktop;
 mod drive;
 mod drive_data;
 mod feed;
@@ -126,7 +129,9 @@ fn import_book(
 }
 #[tauri::command]
 fn delete_book(state: State<Library>, id: String) -> Result<()> {
-    state.delete(&id, true)
+    state.delete(&id, true)?;
+    categories::forget_book(&state.root, &id);
+    Ok(())
 }
 #[tauri::command]
 fn widget_snapshot(state: State<Library>, reading: Option<serde_json::Value>) -> Result<()> {
@@ -202,7 +207,12 @@ fn web_search(app: tauri::AppHandle, query: String) -> Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Windows: one app at a time. Opening a book from the Explorer while the
+    // app is open passes it to the open window.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _| desktop::receive_files(app, &args)));
+    builder
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Right after an update the previous process may still hold the
@@ -225,10 +235,39 @@ pub fn run() {
             app.manage(library);
             app.manage(drive::Drive::new());
             app.manage(era::Era::new(app.handle()).map_err(std::io::Error::other)?);
+            app.manage(desktop::OpenedFiles(Default::default()));
+            // Automated tests on Windows: the window opens off the screen and
+            // without the focus (with "visible": false in the test config).
+            #[cfg(all(desktop, debug_assertions))]
+            if std::env::var_os("CODICE_TEST_OFFSCREEN").is_some() {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_skip_taskbar(true);
+                    let _ = window.set_position(tauri::PhysicalPosition::new(-8000, 0));
+                    let _ = window.set_focusable(false);
+                    let _ = window.show();
+                }
+            }
+            #[cfg(desktop)]
+            desktop::receive_files(app.handle(), &std::env::args().collect::<Vec<_>>());
+            #[cfg(desktop)]
+            desktop::remove_old_installer();
+            #[cfg(windows)]
+            if let Some(window) = app.get_webview_window("main") {
+                desktop::black_title_bar(&window);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             preflight_epub,
+            desktop::opened_files,
+            desktop::book_file_save,
+            desktop::book_file_show,
+            desktop::update_check,
+            desktop::update_install,
+            google_desktop::google_desktop_available,
+            google_desktop::google_desktop_connect,
+            google_desktop::google_desktop_token,
+            google_desktop::google_desktop_disconnect,
             translate::translate_text,
             preflight_chunk,
             receive_external_epub,
@@ -251,6 +290,11 @@ pub fn run() {
             collections::rename_collection,
             collections::delete_collection,
             collections::set_membership,
+            categories::list_categories,
+            categories::create_category,
+            categories::rename_category,
+            categories::delete_category,
+            categories::set_category_book,
             reading_items::list_reading_items,
             reading_items::add_reading_item,
             reading_items::remove_reading_item,

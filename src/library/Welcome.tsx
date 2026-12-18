@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { isDesktop } from "../platform";
+import { WindowButtons } from "../reader/Ribbon";
 
 const seenKey = "codice.welcome";
 
@@ -13,7 +15,8 @@ function markSeen() {
 /** The first screen of the app: keep the books in Google Drive, or not. */
 export function Welcome({ onConnect, onSkip }: { onConnect: () => Promise<void>; onSkip: () => void }) {
   const [busy, setBusy] = useState(false);
-  return <div className="welcome" role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+  return <div className="welcome" data-tauri-drag-region={isDesktop || undefined} role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+    {isDesktop && <div className="top-window"><WindowButtons/></div>}
     <div className="welcome-content">
       <svg className="welcome-mark" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
         <path d="M2 5c3-1.3 6.5-1.3 10 1 3.5-2.3 7-2.3 10-1v14c-3-1.3-6.5-1.3-10 1-3.5-2.3-7-2.3-10-1ZM12 6v14"/>

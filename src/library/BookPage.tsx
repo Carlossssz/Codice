@@ -2,10 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import type { Book } from "./catalog";
 import { Icon } from "./Icon";
 import { createCollection, NameDialog, setMembership, type Collection } from "./Collections";
+import { createCategory, setCategoryBook, type Category } from "./Categories";
 import type { ReadingStatus } from "./libraryState";
 import { bookFile, bookFilesAvailable } from "./android";
 import { bookStats, dayText, duration, finishText, loadSessions, RHYTHM_DAYS, type BookSession } from "./readingStats";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isDesktop } from "../platform";
 import { othersReading, type OtherReading } from "./profiles";
 import { cloudAccount, fetchOthersReading } from "./cloud";
 import { ProfileAvatar } from "./ProfilePicker";
@@ -33,6 +35,9 @@ interface Props {
   progress: number | undefined;
   collections: Collection[];
   refreshCollections: () => Promise<void>;
+  /** Categorias: the same for every profile (Categories.tsx). */
+  categories: Category[];
+  refreshCategories: () => Promise<void>;
   onClose: () => void;
   onRead: () => void;
   onFavorite: () => void;
@@ -44,17 +49,23 @@ interface Props {
   canExport: boolean;
   onExport: () => Promise<void>;
   onDelete: () => Promise<void>;
+  /** Windows: shown beside the library, as its right panel, not over it. */
+  panel?: boolean;
 }
 
 /** What opens from a book's ⋮: the cover large, its reading state, the
  * collections it is in and everything that can be done with it. */
-export function BookPage({ book, favorite, status, progress, collections, refreshCollections, onClose, onRead, onFavorite,
-  onStatus, onEdit, onNotice, onRemoveDownload, canExport, onExport, onDelete }: Props) {
+export function BookPage({ book, favorite, status, progress, collections, refreshCollections, categories, refreshCategories, onClose, onRead, onFavorite,
+  onStatus, onEdit, onNotice, onRemoveDownload, canExport, onExport, onDelete, panel }: Props) {
   const [confirm, setConfirm] = useState<"" | "delete" | "remove" | "export">("");
   // Exported from this page: shown at once, before the library's list comes back.
   const [exported, setExported] = useState(false);
   const exporting = book.exporting || exported;
   const [creating, setCreating] = useState(false);
+  const [creatingCategory, setCreatingCategory] = useState(false);
+  // Only the categories the book is in, until "Escolher" shows them all.
+  const [allCategories, setAllCategories] = useState(false);
+  const bookCategories = categories.filter(category => category.books.includes(book.id));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [moreText, setMoreText] = useState(false);
@@ -90,6 +101,11 @@ export function BookPage({ book, favorite, status, progress, collections, refres
     try { await setMembership(collection.id, book.id, !collection.books.includes(book.id)); await refreshCollections(); }
     catch (cause) { fail(cause); }
   }
+  async function toggleCategory(category: Category) {
+    setError("");
+    try { await setCategoryBook(category.id, book.id, !category.books.includes(book.id)); await refreshCategories(); }
+    catch (cause) { fail(cause); }
+  }
   async function confirmed() {
     setBusy(true); setError("");
     try {
@@ -100,13 +116,13 @@ export function BookPage({ book, favorite, status, progress, collections, refres
     finally { setBusy(false); }
   }
 
-  return <dialog className="book-page" aria-label={book.title}
-    ref={el => { if (el && !el.open) el.showModal(); }}
-    onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
+  const content = <>
     {book.cover && <div className="book-page-glow" style={{ backgroundImage: `url("${book.cover}")` }} aria-hidden="true"/>}
     <header className="book-page-bar">
-      <button className="icon-button" aria-label="Voltar" onClick={onClose}><Icon name="back"/></button>
+      {!panel && <button className="icon-button" aria-label="Voltar" onClick={onClose}><Icon name="back"/></button>}
       <button className="icon-button book-page-favorite" aria-label="Favorito" aria-pressed={favorite} onClick={onFavorite}><Icon name="heart"/></button>
+      {/* Windows panel: the heart on the left and the X on the right. */}
+      {panel && <button className="icon-button" aria-label="Fechar o painel" title="Fechar o painel" onClick={onClose}><Icon name="close"/></button>}
     </header>
     <div className="book-page-body">
       <section className="book-page-hero">
@@ -121,7 +137,7 @@ export function BookPage({ book, favorite, status, progress, collections, refres
           progress != null && <div className="book-page-progress">
             <progress value={progress} max={100} aria-label="Progresso"/><span>{progress}% lido</span>
           </div>}
-        <button className="book-page-read" onClick={() => { onClose(); onRead(); }}>
+        <button className="book-page-read" onClick={() => { if (!panel) onClose(); onRead(); }}>
           <Icon name={book.downloaded ? "openBook" : "cloudDown"}/>{readLabel}
         </button>
       </section>
@@ -186,6 +202,21 @@ export function BookPage({ book, favorite, status, progress, collections, refres
         {!collections.length && <p className="book-page-hint">Crie uma coleção para juntar este livro a outros.</p>}
       </section>
 
+      <section className="book-page-section" aria-labelledby="book-page-categories">
+        <h3 id="book-page-categories">Categorias</h3>
+        <div className="book-page-chips">
+          {(allCategories ? categories : bookCategories).map(category => {
+            const included = category.books.includes(book.id);
+            return <button key={category.id} role="checkbox" aria-checked={included} onClick={() => void toggleCategory(category)}>
+              {included && <Icon name="tick"/>}{category.name}
+            </button>;
+          })}
+          {allCategories
+            ? <button className="book-page-chip-new" onClick={() => setCreatingCategory(true)}><Icon name="plus"/>Nova categoria</button>
+            : <button className="book-page-chip-new" onClick={() => setAllCategories(true)}><Icon name="tag"/>{bookCategories.length ? "Mudar categorias" : "Escolher categorias"}</button>}
+        </div>
+      </section>
+
       {description && <section className="book-page-section" aria-labelledby="book-page-about">
         <h3 id="book-page-about">Sinopse</h3>
         <p className="book-page-description" data-open={moreText || undefined}>{description}</p>
@@ -195,7 +226,7 @@ export function BookPage({ book, favorite, status, progress, collections, refres
 
       <section className="book-page-section">
         <div className="settings-card book-page-actions">
-          <button className="settings-link" onClick={() => { onClose(); onEdit(); }}>
+          <button className="settings-link" onClick={() => { if (!panel) onClose(); onEdit(); }}>
             <span className="settings-icon"><Icon name="pencil"/></span>
             <span className="settings-label">Editar detalhes<small>Título, autoria e capa</small></span>
             <Icon name="forward"/>
@@ -210,6 +241,20 @@ export function BookPage({ book, favorite, status, progress, collections, refres
               bookFile("share", book.id, book.title).catch(cause => onNotice(cause instanceof Error ? cause.message : String(cause)))}>
               <span className="settings-icon"><Icon name="share"/></span>
               <span className="settings-label">Compartilhar<small>Enviar o EPUB para outro app</small></span>
+            </button>
+          </>}
+          {/* Windows: a copy in Downloads\Códice, and the Explorer on it to send it. */}
+          {book.downloaded && isDesktop && <>
+            <button className="settings-link" onClick={() =>
+              invoke<string>("book_file_save", { id: book.id, title: book.title }).then(() => onNotice("Livro salvo em Downloads\\Códice."),
+                cause => onNotice(cause instanceof Error ? cause.message : String(cause)))}>
+              <span className="settings-icon"><Icon name="save"/></span>
+              <span className="settings-label">Salvar nos arquivos<small>Uma cópia em Downloads\Códice</small></span>
+            </button>
+            <button className="settings-link" onClick={() =>
+              invoke("book_file_show", { id: book.id, title: book.title }).catch(cause => onNotice(cause instanceof Error ? cause.message : String(cause)))}>
+              <span className="settings-icon"><Icon name="share"/></span>
+              <span className="settings-label">Compartilhar<small>Abre a pasta com o arquivo, para enviar ou mover</small></span>
             </button>
           </>}
           {book.downloaded && !book.onDrive && canExport && <button className="settings-link" disabled={exporting}
@@ -234,6 +279,9 @@ export function BookPage({ book, favorite, status, progress, collections, refres
     {creating && <NameDialog title="Nova coleção" action="Criar e adicionar" onClose={() => setCreating(false)}
       onSave={async name => { const id = await createCollection(name); await setMembership(id, book.id, true); await refreshCollections(); }}/>}
 
+    {creatingCategory && <NameDialog title="Nova categoria" action="Criar e adicionar" placeholder="Nome da categoria" onClose={() => setCreatingCategory(false)}
+      onSave={async name => { const id = await createCategory(name); await setCategoryBook(id, book.id, true); await refreshCategories(); }}/>}
+
     {confirm && <dialog className="book-sheet book-actions" aria-label={confirm === "delete" ? "Excluir livro" : confirm === "export" ? "Exportar para o Google Drive" : "Remover download"}
       ref={el => { if (el && !el.open) el.showModal(); }}
       onCancel={e => { e.preventDefault(); if (!busy) setConfirm(""); }}
@@ -253,5 +301,9 @@ export function BookPage({ book, favorite, status, progress, collections, refres
         </div>
       </div>
     </dialog>}
-  </dialog>;
+  </>;
+  return panel ? <aside className="book-page book-panel" aria-label={"Livro: " + book.title}>{content}</aside>
+    : <dialog className="book-page" aria-label={book.title}
+      ref={el => { if (el && !el.open) el.showModal(); }}
+      onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>{content}</dialog>;
 }

@@ -157,6 +157,8 @@ const SYSTEM: [(&str, &[&[&str]]); 2] = [
         &["NotoSerif-Regular.ttf", "NotoSerif-Bold.ttf", "NotoSerif-Italic.ttf", "NotoSerif-BoldItalic.ttf"],
         &["DejaVuSerif.ttf", "DejaVuSerif-Bold.ttf", "DejaVuSerif-Italic.ttf", "DejaVuSerif-BoldItalic.ttf"],
         &["LiberationSerif-Regular.ttf", "LiberationSerif-Bold.ttf", "LiberationSerif-Italic.ttf", "LiberationSerif-BoldItalic.ttf"],
+        // Windows
+        &["times.ttf", "timesbd.ttf", "timesi.ttf", "timesbi.ttf"],
     ]),
     ("sans-serif", &[
         // Android 12+ ships Roboto as a variable font plus these static faces.
@@ -164,14 +166,20 @@ const SYSTEM: [(&str, &[&[&str]]); 2] = [
         &["Roboto-Regular.ttf", "Roboto-Bold.ttf", "Roboto-Italic.ttf", "Roboto-BoldItalic.ttf"],
         &["DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSans-Oblique.ttf", "DejaVuSans-BoldOblique.ttf"],
         &["LiberationSans-Regular.ttf", "LiberationSans-Bold.ttf", "LiberationSans-Italic.ttf", "LiberationSans-BoldItalic.ttf"],
+        // Windows
+        &["segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"],
+        &["arial.ttf", "arialbd.ttf", "ariali.ttf", "arialbi.ttf"],
     ]),
 ];
 
 /// Fallback faces for characters the chosen font lacks (symbols, Greek, etc.).
-const FALLBACK: [&str; 3] = ["NotoSansSymbols-Regular-Subsetted.ttf", "NotoSansSymbols-Regular.ttf", "DejaVuSans.ttf"];
+const FALLBACK: [&str; 4] = ["NotoSansSymbols-Regular-Subsetted.ttf", "NotoSansSymbols-Regular.ttf", "DejaVuSans.ttf", "seguisym.ttf"];
 
 fn system_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![PathBuf::from("/system/fonts"), PathBuf::from("/product/fonts")];
+    if let Some(windows) = std::env::var_os("WINDIR") {
+        dirs.push(PathBuf::from(windows).join("Fonts"));
+    }
     for root in ["/usr/share/fonts/truetype", "/usr/share/fonts/TTF", "/usr/share/fonts"] {
         if let Ok(entries) = std::fs::read_dir(root) {
             dirs.push(PathBuf::from(root));

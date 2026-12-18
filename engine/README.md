@@ -47,7 +47,12 @@ O EraPDF fala o mesmo protocolo do EraEPUB, com os comandos de página fixa (`PA
 
 ## Windows
 
-A ponte do OpenReadEra (`orebridge`) usa FIFOs POSIX. A versão Windows do Códice só vai abrir livros depois que essa ponte for portada para os pipes nomeados do Windows. Até lá, o leitor mostra que o motor não está disponível.
+`build-windows.ps1` compila os dois motores com o Zig (`winget install zig.zig`, alvo `x86_64-windows-gnu`), usando o CMake, o Ninja e o `llvm-ar` do Android SDK, em `windows/eraepub-x86_64-pc-windows-msvc.exe` e `windows/erapdf-x86_64-pc-windows-msvc.exe`. O instalador do app os põe ao lado do executável.
+
+- A ponte (`orebridge`) fica como está: o app cria dois pipes nomeados do Windows e passa os nomes (`\\.\pipe\...`) no lugar dos caminhos dos FIFOs; o `open()`, o `read()` e o `write()` da libc funcionam neles. `compat/windows/win_init.c` põe todos os arquivos em modo binário.
+- `compat/windows/ore_win.h` é incluído antes de cada fonte C++: inclui o `<windows.h>` uma vez, tira a macro `ERROR` (que colide com `CRLog::ERROR`) e define `fdatasync` e `nice`. `StSocket_win.cpp` substitui os sockets Unix (o Códice sempre manda o caminho do livro), `sys/mman.h` lê o arquivo inteiro e `dlfcn.h` é vazio.
+- `QT_GL=1`: o código do CoolReader para Windows desenha em bitmaps GDI, de baixo para cima. Essa definição só controla esse código e faz o motor usar memória comum, de cima para baixo, como no Android.
+- `patches/0002-windows-file-stream.patch`: abrir arquivo por descritor no Windows (o ReadEra só escreveu a versão POSIX). O script aplica o patch se as fontes descompactadas ainda não o tiverem.
 
 ## Licenças
 

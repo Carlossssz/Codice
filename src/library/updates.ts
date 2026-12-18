@@ -1,4 +1,7 @@
 import { useEffect, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { isDesktop } from '../platform'
 
 /** Updates without the Play Store (Android only): the native side looks for a
  * newer release of the project on GitHub (codice.apk and notes.md), downloads it and hands it to
@@ -22,7 +25,8 @@ function publish(next: UpdateState) {
   listeners.forEach(listener => listener(state))
 }
 
-export const updatesAvailable = () => !!window.FolioWidget
+/** Android (AppUpdater.kt) and Windows (desktop.rs, the release's installer). */
+export const updatesAvailable = () => !!window.FolioWidget || isDesktop
 
 /** Replies from Android, passed on by android.ts. */
 export function receiveUpdate(reply: Record<string, unknown>) {
@@ -47,13 +51,24 @@ export function receiveUpdate(reply: Record<string, unknown>) {
 }
 
 export function checkForUpdate() {
-  if (!window.FolioWidget || state.state === 'downloading' || state.state === 'installing') return
+  if (!updatesAvailable() || state.state === 'downloading' || state.state === 'installing') return
   if (state.state !== 'available') publish({ state: 'checking', current: state.current })
-  window.FolioWidget.postMessage(JSON.stringify({ kind: 'update', action: 'check' }))
+  if (window.FolioWidget) window.FolioWidget.postMessage(JSON.stringify({ kind: 'update', action: 'check' }))
+  else invoke<Record<string, unknown>>('update_check').then(receiveUpdate,
+    cause => receiveUpdate({ state: 'error', message: String(cause), current: state.current }))
 }
 
+let desktopEvents = false
 export function installUpdate() {
-  window.FolioWidget?.postMessage(JSON.stringify({ kind: 'update', action: 'install' }))
+  if (window.FolioWidget) { window.FolioWidget.postMessage(JSON.stringify({ kind: 'update', action: 'install' })); return }
+  if (!isDesktop) return
+  // Windows: progress comes as events while the installer downloads.
+  if (!desktopEvents) {
+    desktopEvents = true
+    void listen<Record<string, unknown>>('codice-update', event => receiveUpdate(event.payload))
+  }
+  receiveUpdate({ state: 'downloading', progress: 0, current: state.current })
+  invoke('update_install').catch(cause => receiveUpdate({ state: 'error', message: String(cause), current: state.current }))
 }
 
 export function dismissUpdate() {
@@ -79,7 +94,7 @@ let started = false
  * a while in the background; each time, a release put off with "Depois" is
  * offered again. Offline, nothing shows. */
 export function watchForUpdates() {
-  if (started || !window.FolioWidget) return
+  if (started || !updatesAvailable()) return
   started = true
   let hiddenAt = 0
   document.addEventListener('visibilitychange', () => {

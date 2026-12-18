@@ -203,6 +203,17 @@ export function bindPageSelection(surface: HTMLElement, pageBox: HTMLElement | (
     if (press.adjusting) extend('end', event.clientX, event.clientY)
     // The word is still being looked up: remember where the finger went.
     else if (press.held) press.last = { x: event.clientX, y: event.clientY }
+    // With a mouse (Windows), dragging selects at once, from where it began.
+    else if (event.pointerType === 'mouse' && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) {
+      window.clearTimeout(hold)
+      const start = press
+      start.held = true
+      start.last = { x: event.clientX, y: event.clientY }
+      void selectWord(start.x, start.y).then(found => {
+        if (press === start) { start.adjusting = found; if (found) holding(true) }
+        if (found && start.last) extend('end', start.last.x, start.last.y)
+      })
+    }
     else if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) {
       window.clearTimeout(hold)
       press = null

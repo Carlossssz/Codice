@@ -1,4 +1,4 @@
-﻿# Publica uma versão do Códice para Android como atualização do app.
+﻿# Publica uma versão do Códice (Android e Windows) como atualização do app.
 #
 #   .\scripts\release.ps1 0.2.0            # muda a versão, compila e publica
 #   .\scripts\release.ps1 0.2.0 -NoPublish # só muda a versão e compila
@@ -66,8 +66,23 @@ $sections = Get-ChildItem (Join-Path $root 'docs/releases') -Filter '*.md' |
 [IO.File]::WriteAllText($notesAsset, ($sections -join "`n`n") + "`n", (New-Object Text.UTF8Encoding $false))
 Write-Host "APK: $apk"
 
+# Windows: o instalador (NSIS), com os motores ao lado do app. O app do
+# Windows baixa releases/download/v<versão>/codice-setup.exe.
+if (-not (Test-Path (Join-Path $root 'engine/windows/eraepub-x86_64-pc-windows-msvc.exe'))) {
+  & (Join-Path $root 'engine/build-windows.ps1')
+}
+$ErrorActionPreference = 'Continue'
+npm run tauri -- build --bundles nsis
+$ErrorActionPreference = 'Stop'
+if ($LASTEXITCODE -ne 0) { throw 'A compilação do Windows falhou.' }
+$setupBuilt = Get-ChildItem (Join-Path $root 'src-tauri/target/release/bundle/nsis') -Filter "*_$($Version)_x64-setup.exe" | Select-Object -First 1
+if (-not $setupBuilt) { throw 'Instalador do Windows não encontrado.' }
+$setup = Join-Path $out 'codice-setup.exe'
+Copy-Item $setupBuilt.FullName $setup -Force
+Write-Host "Windows: $setup"
+
 if ($NoPublish) { return }
 $ErrorActionPreference = 'Continue'
-gh release create "v$Version" $apk $notesAsset --repo Carlossssz/Codice --title "Códice $Version" --notes-file $notes
+gh release create "v$Version" $apk $setup $notesAsset --repo Carlossssz/Codice --title "Códice $Version" --notes-file $notes
 if ($LASTEXITCODE -ne 0) { throw 'O GitHub Release não foi criado.' }
 Write-Host "Publicado: v$Version"

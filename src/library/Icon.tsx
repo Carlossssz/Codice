@@ -18,6 +18,7 @@ export const icons = {
   person: "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2Z",
   layers: "m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5",
   folder: "M3 5h7l2 2h9v13H3Z",
+  tag: "M3 12V3h9l9 9-9 9ZM7.5 7.5h.01",
   settings: "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4",
   pencil: "m15 5 4 4M4 20l4-1 12-12-4-4L4 15Z",
   trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v6m4-6v6",
@@ -42,6 +43,10 @@ export const icons = {
   clock: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v5l3 2",
   screenOn: "M8 4h8v16H8ZM11 17h2M4 9v6M20 9v6M1.5 10.5v3M22.5 10.5v3",
   plus: "M12 5v14M5 12h14",
+  expand: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+  shrink: "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5",
+  sidebarClose: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16M16 9.5 13.5 12l2.5 2.5",
+  sidebarOpen: "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16M13.5 9.5 16 12l-2.5 2.5",
   image: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM4 16l5-5 4 4 2-2 5 5M15.5 8.5h.01",
   appearance: "M12 3a9 9 0 1 0 9 9c0-1.1-.9-2-2-2h-2a1.5 1.5 0 0 1-1-2.6l.8-.8A2 2 0 0 0 15.4 3H12ZM7 12h.01M9 7.5h.01M13 6.5h.01M8 16.5h.01",
 } as const;

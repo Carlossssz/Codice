@@ -1,4 +1,6 @@
-import { invoke } from '@tauri-apps/api/core'
+import { invoke, isTauri } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { isDesktop } from '../platform'
 import { receiveUpdate } from './updates'
 import { loadSessions } from './readingStats'
 import { goalHistory, widgetData } from './readingGoal'
@@ -64,6 +66,17 @@ export function listenForGoogle() {
 }
 
 export function listenForAndroidRead(open: (request: ReadRequest) => void) {
+  // Windows: books opened from the Explorer arrive like Android's shares
+  // (desktop.rs copies them where receive_external_epub reads).
+  if (!window.FolioWidget && isDesktop && isTauri()) {
+    let active = true
+    const take = () => invoke<{ token: string; name: string }[]>('opened_files').then(files => {
+      if (active) for (const file of files) open({ kind: 'epub', token: file.token, name: file.name })
+    }, () => undefined)
+    const stop = listen('codice-open-file', () => void take())
+    void take()
+    return () => { active = false; void stop.then(unlisten => unlisten()) }
+  }
 
   const port = window.FolioWidget
   if (!port) return

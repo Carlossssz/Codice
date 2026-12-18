@@ -1,0 +1,40 @@
+diff --git a/eraepub/src/lvstream.cpp b/eraepub/src/lvstream.cpp
+index f5192da..c4aa4b0 100644
+--- a/eraepub/src/lvstream.cpp
++++ b/eraepub/src/lvstream.cpp
+@@ -566,7 +566,7 @@ public:
+ 		if ( m_hMap==NULL ) {
+ 			DWORD err = GetLastError();
+             CRLog::error( "LVFileMappedStream::Map() -- Cannot map file to memory, err=%08x, hFile=%08x",
+-                    err, (lUInt32)m_hFile );
++                    err, (lUInt32)(size_t)m_hFile );
+             return error();
+ 		}
+ 		m_map = (lUInt8*) MapViewOfFile(
+@@ -1237,6 +1237,18 @@ public:
+     lverror_t OpenFile(int fd, int mode) {
+         CRLog::trace("OpenFile via fd %d",fd);
+         mode = mode & LVOM_MASK;
++#if defined(_WIN32)
++        m_hFile = (HANDLE)_get_osfhandle(fd);
++        LARGE_INTEGER size;
++        if (m_hFile == INVALID_HANDLE_VALUE || !GetFileSizeEx(m_hFile, &size)) {
++            CRLog::error("Cannot get file size for fd %d", fd);
++            return LVERR_FAIL;
++        }
++        m_mode = (lvopen_mode_t)mode;
++        m_size = (lvsize_t) size.QuadPart;
++        SetName(lString16("fd").c_str());
++        return LVERR_OK;
++#else
+         m_fd = fd;
+         struct stat stat;
+         if (fstat(m_fd, &stat)) {
+@@ -1249,6 +1261,7 @@ public:
+         name.append(fd);
+         SetName(name.c_str());
+         return LVERR_OK;
++#endif
+     }
+ 
+     lverror_t OpenFile(lString16 fname, int mode) {

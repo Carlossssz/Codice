@@ -31,6 +31,7 @@ export function useKeepAwakeChoice(): [boolean, (on: boolean) => void] {
 }
 
 function screenAwake(on: boolean) {
+  // Android only: on Windows the screen follows the system (pedido do Carlos).
   window.FolioWidget?.postMessage(on ? 'screen-awake-on' : 'screen-awake-off')
 }
 
@@ -55,10 +56,13 @@ export function useKeepAwake(page: number) {
     activity.current = active
     window.addEventListener('pointerdown', active, true)
     window.addEventListener('keydown', active, true)
+    // The mouse wheel turns pages on the PC.
+    window.addEventListener('wheel', active, { capture: true, passive: true })
     return () => {
       activity.current = null
       window.removeEventListener('pointerdown', active, true)
       window.removeEventListener('keydown', active, true)
+      window.removeEventListener('wheel', active, true)
       window.clearTimeout(timer)
       screenAwake(false)
     }

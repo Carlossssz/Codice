@@ -8,6 +8,7 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import { isTauri } from "@tauri-apps/api/core";
+import { isDesktop } from "./platform";
 import { onBackButtonPress } from "@tauri-apps/api/app";
 import Library from "./library/Library";
 import BookEditor from "./library/BookEditor";
@@ -26,7 +27,7 @@ import {
   forgetOtherProfiles, leaveProfile, profileState, setProfileScope, type Profile, type ProfileState,
 } from "./library/profiles";
 import { ProfilesPage } from "./library/ProfilePicker";
-import { connectGoogle, disconnectGoogle, googleAvailable, GoogleCancelled } from "./library/google";
+import { connectGoogle, disconnectGoogle, googleAvailable, GoogleCancelled, prepareGoogle } from "./library/google";
 import { Welcome, welcomeSeen } from "./library/Welcome";
 import "./style.css";
 import { BookPortal } from "./reader/BookPortal";
@@ -130,6 +131,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
           if (report.profileGone) { location.reload(); return; }
           if (report.reading) await loadBookStates();
           if (report.collections) window.dispatchEvent(new Event("codice-collections"));
+          if (report.categories) window.dispatchEvent(new Event("codice-categories"));
           await refresh();
           const offline = report.failed.length > 0 && report.failed.every(failure => offlineError.test(failure));
           if (offline) offlinePending.current = true;
@@ -598,12 +600,13 @@ function Root() {
   </>;
 }
 // Anything else that fails reloads the app on the way back to the library.
-createRoot(document.getElementById("root")!).render(
+// Windows asks the native side whether Google sign-in is set up before showing.
+void prepareGoogle().finally(() => createRoot(document.getElementById("root")!).render(
   <ErrorBoundary fallback={message => <div className="library-opening">
     <BookPortal leaving={false} status="" intro={false} onBack={() => location.reload()}
       error={"O Códice encontrou um erro. " + message}/>
   </div>}>
     <Root />
   </ErrorBoundary>,
-);
+));
 

@@ -10,13 +10,27 @@ export const createCollection = (name: string) => invoke<string>("create_collect
 export const setMembership = (collectionId: string, bookId: string, included: boolean) =>
   invoke<void>("set_membership", { collectionId, bookId, included });
 
+/** What differs between an open collection and an open category. */
+export interface GroupKind {
+  noun: string; toList: string; placeholder: string;
+  rename: (id: string, name: string) => Promise<unknown>;
+  remove: (id: string) => Promise<unknown>;
+  setBook: (id: string, bookId: string, included: boolean) => Promise<unknown>;
+}
+const collectionKind: GroupKind = {
+  noun: "coleção", toList: "às coleções", placeholder: "Nome da coleção",
+  rename: (id, name) => invoke("rename_collection", { id, name }),
+  remove: id => invoke("delete_collection", { id }),
+  setBook: setMembership,
+};
+
 const norm = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt");
 const count = (n: number) => n === 1 ? "1 livro" : n + " livros";
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
 /** A small sheet that asks for a collection's name, to create or rename it. */
-export function NameDialog({ title, initial = "", action, onSave, onClose }: {
-  title: string; initial?: string; action: string;
+export function NameDialog({ title, initial = "", action, onSave, onClose, placeholder = "Nome da coleção" }: {
+  title: string; initial?: string; action: string; placeholder?: string;
   onSave: (name: string) => Promise<void>; onClose: () => void;
 }) {
   const [name, setName] = useState(initial);
@@ -34,7 +48,7 @@ export function NameDialog({ title, initial = "", action, onSave, onClose }: {
       finally { setBusy(false); }
     }}>
       <header className="sheet-header"><h2>{title}</h2></header>
-      <input value={name} maxLength={200} placeholder="Nome da coleção" aria-label="Nome da coleção" autoFocus
+      <input value={name} maxLength={200} placeholder={placeholder} aria-label={placeholder} autoFocus
         onChange={e => setName(e.target.value)}/>
       {error && <p role="alert">{error}</p>}
       <div className="collection-buttons">
@@ -92,11 +106,13 @@ export function CollectionTiles({ books, items, open, refresh }: {
 
 /** The top of an open collection: its name, how many books, and the
  * buttons to add books, rename and delete it. */
-export function CollectionBar({ books, collection, close, refresh, header }: {
+export function CollectionBar({ books, collection, close, refresh, header, kind: k = collectionKind }: {
   books: Book[]; collection: Collection; close: () => void; refresh: () => Promise<void>;
   /** The library's top bar, which becomes the collection's own while it is
    * open (Carlos, 16/12/2026); none while books are being selected. */
   header: HTMLElement | null;
+  /** A collection, or a category (Categories.tsx), which opens the same way. */
+  kind?: GroupKind;
 }) {
   const [dialog, setDialog] = useState<"" | "rename" | "delete" | "add">("");
   const [busy, setBusy] = useState(false);
@@ -111,31 +127,31 @@ export function CollectionBar({ books, collection, close, refresh, header }: {
   const shown = books.filter(book => norm(book.title + " " + book.author).includes(norm(query.trim())));
   return <>
     {header && createPortal(<>
-      <button className="icon-button" aria-label="Voltar às coleções" onClick={close}><Icon name="back"/></button>
+      <button className="icon-button" aria-label={"Voltar " + k.toList} onClick={close}><Icon name="back"/></button>
       <div className="collection-bar-title"><h1>{collection.name}</h1><span>{count(collection.books.length)}</span></div>
-      <button className="icon-button" aria-label="Renomear coleção" onClick={() => setDialog("rename")}><Icon name="pencil"/></button>
-      <button className="icon-button" aria-label="Excluir coleção" onClick={() => setDialog("delete")}><Icon name="trash"/></button>
+      <button className="icon-button" aria-label={"Renomear " + k.noun} onClick={() => setDialog("rename")}><Icon name="pencil"/></button>
+      <button className="icon-button" aria-label={"Excluir " + k.noun} onClick={() => setDialog("delete")}><Icon name="trash"/></button>
     </>, header)}
     <button className="collection-add" aria-label="Adicionar livros" title="Adicionar livros"
       onClick={() => { setQuery(""); setDialog("add"); }}><Icon name="plus"/></button>
     {error && !dialog && <p role="alert">{error}</p>}
-    {dialog === "rename" && <NameDialog title="Renomear coleção" initial={collection.name} action="Salvar"
+    {dialog === "rename" && <NameDialog title={"Renomear " + k.noun} placeholder={k.placeholder} initial={collection.name} action="Salvar"
       onClose={() => setDialog("")}
-      onSave={async name => { await invoke("rename_collection", { id: collection.id, name }); await refresh(); }}/>}
-    {dialog === "delete" && <dialog className="book-sheet" aria-label="Excluir coleção"
+      onSave={async name => { await k.rename(collection.id, name); await refresh(); }}/>}
+    {dialog === "delete" && <dialog className="book-sheet" aria-label={"Excluir " + k.noun}
       ref={el => { if (el && !el.open) el.showModal(); }}
       onCancel={e => { e.preventDefault(); if (!busy) setDialog(""); }}
       onClick={e => { if (!busy && e.target === e.currentTarget) setDialog(""); }}>
       <div className="sheet-content">
         <header className="sheet-header"><h2>Excluir “{collection.name}”?</h2></header>
-        <p className="sheet-text">Só a coleção é excluída. Os livros continuam na biblioteca.</p>
+        <p className="sheet-text">Só a {k.noun} é excluída. Os livros continuam na biblioteca.</p>
         {error && <p role="alert">{error}</p>}
         <div className="collection-buttons">
           <button disabled={busy} onClick={() => setDialog("")}>Cancelar</button>
           <button className="collection-danger" disabled={busy} onClick={() => void run(async () => {
-            await invoke("delete_collection", { id: collection.id });
+            await k.remove(collection.id);
             setDialog(""); close();
-          })}>Excluir coleção</button>
+          })}>Excluir {k.noun}</button>
         </div>
       </div>
     </dialog>}
@@ -144,19 +160,19 @@ export function CollectionBar({ books, collection, close, refresh, header }: {
       onCancel={e => { e.preventDefault(); setDialog(""); }}
       onClick={e => { if (e.target === e.currentTarget) setDialog(""); }}>
       <div className="sheet-content">
-        <header className="sheet-header"><div><h2>Livros da coleção</h2><p>Toque para pôr ou tirar de “{collection.name}”</p></div></header>
+        <header className="sheet-header"><div><h2>Livros da {k.noun}</h2><p>Toque para pôr ou tirar de “{collection.name}”</p></div></header>
         {books.length > 6 && <input type="search" value={query} placeholder="Buscar livro" aria-label="Buscar livro" onChange={e => setQuery(e.target.value)}/>}
         <div className="collection-picker-list">
           {shown.map(book => {
             const included = collection.books.includes(book.id);
             return <button key={book.id} role="checkbox" aria-checked={included} disabled={busy}
-              onClick={() => void run(() => setMembership(collection.id, book.id, !included))}>
+              onClick={() => void run(() => k.setBook(collection.id, book.id, !included))}>
               {book.cover ? <img alt="" src={book.cover}/> : <span className="collection-blank"/>}
               <span className="collection-picker-text"><strong>{book.title}</strong><small>{book.author || "Autoria desconhecida"}</small></span>
               <span className="collection-check" aria-hidden="true">{included && <Icon name="tick"/>}</span>
             </button>;
           })}
-          {!books.length && <p className="sheet-text">Importe um livro para adicioná-lo à coleção.</p>}
+          {!books.length && <p className="sheet-text">Importe um livro para adicioná-lo à {k.noun}.</p>}
         </div>
         {error && <p role="alert">{error}</p>}
         <div className="collection-buttons"><button className="collection-primary" onClick={() => setDialog("")}>Pronto</button></div>

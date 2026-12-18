@@ -58,7 +58,7 @@ export function BookPortal({ paper, ink, leaving, status, error, onBack, intro =
     const begin = performance.now()
     if (intro || begin - openedAt > 15000) openedAt = begin
     const ratio = Math.min(2, window.devicePixelRatio || 1)
-    let width = 0, height = 0, pw = 0, ph = 0
+    let width = 0, height = 0, pw = 0, ph = 0, spread = false
     // Pages with text are drawn once into canvases and reused.
     let sheets = new Map<string, HTMLCanvasElement>()
     const resize = () => {
@@ -66,8 +66,11 @@ export function BookPortal({ paper, ink, leaving, status, error, onBack, intro =
       height = target.clientHeight
       target.width = Math.round(width * ratio)
       target.height = Math.round(height * ratio)
-      // Pages shaped like the screen, so the last one can fill it exactly.
-      const aspect = height / Math.max(1, width)
+      // Pages shaped like the screen, so the last one can fill it exactly. A
+      // window lying down (the PC) is shaped like the open book instead, two
+      // pages, so the pages are not wide and short.
+      spread = width > height
+      const aspect = height / Math.max(1, spread ? width / 2 : width)
       pw = Math.min(width * 0.44, (height * 0.7) / aspect)
       ph = pw * aspect
       sheets = new Map()
@@ -196,7 +199,7 @@ export function BookPortal({ paper, ink, leaving, status, error, onBack, intro =
       // The camera: it comes slowly closer while the pages turn, and at the
       // end moves onto the right page until it fits the screen exactly.
       const drift = 1 + 0.06 * (1 - Math.exp(-clock / 3))
-      const close = width / pw
+      const close = spread ? Math.min(width / (2 * pw), height / ph) : width / pw
       // The camera takes almost the whole end to arrive, then holds briefly.
       const zoom = ease(Math.min(1, exit / 0.88))
       const scale = drift + (close - drift) * zoom
@@ -212,7 +215,7 @@ export function BookPortal({ paper, ink, leaving, status, error, onBack, intro =
       context.fillStyle = lamp
       context.fillRect(0, 0, width, height)
 
-      const focus = (pw / 2) * zoom
+      const focus = spread ? 0 : (pw / 2) * zoom
       context.setTransform(ratio * scale, 0, 0, ratio * scale, ratio * (width / 2 - focus * scale), ratio * height * 0.5)
       // From here on, the middle of the spine is the origin.
       // The book leans back a little, so its lower edge shows: the block of

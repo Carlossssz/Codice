@@ -17,6 +17,10 @@ option(CODICE_STATIC "Link a static executable (Android builds made without the 
 # "this == NULL" inside them (ldomNode::isNull). Keep those tests at -O2.
 add_compile_options(-fno-delete-null-pointer-checks)
 
+if(WIN32)
+  list(REMOVE_ITEM OREBRIDGE_SRCS ${ORE}/orebridge/StSocket.cpp)
+  list(APPEND OREBRIDGE_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/compat/windows/StSocket_win.cpp)
+endif()
 add_library(orebridge STATIC ${OREBRIDGE_SRCS})
 add_library(orelibjpeg STATIC ${ORELIBJPEG_SRCS})
 add_library(orelibpng STATIC ${ORELIBPNG_SRCS})
@@ -52,6 +56,19 @@ target_link_libraries(eraepub PRIVATE orebridge orelibjpeg orelibpng webp)
 if(ANDROID)
   target_link_libraries(eraepub PRIVATE log)
   set_target_properties(eraepub PROPERTIES OUTPUT_NAME "eraepub" SUFFIX ".so" PREFIX "lib")
+elseif(WIN32)
+  # MinGW-w64 (build-windows.ps1): named pipes through the C runtime.
+  set(WINCOMPAT ${CMAKE_CURRENT_SOURCE_DIR}/compat/windows)
+  foreach(t orebridge eraepub)
+    target_compile_options(${t} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-include${WINCOMPAT}/ore_win.h>)
+    target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/compat ${WINCOMPAT})
+  endforeach()
+  # Draw pages into plain memory, top row first, as on Android, instead of
+  # CoolReader's bottom-up GDI bitmaps (QT_GL only guards that GDI code).
+  target_compile_definitions(eraepub PRIVATE QT_GL=1)
+  target_sources(eraepub PRIVATE ${WINCOMPAT}/win_init.c)
+  target_link_options(eraepub PRIVATE -static -s)
+  target_link_libraries(eraepub PRIVATE ws2_32)
 else()
   if(CODICE_STATIC)
     target_link_options(eraepub PRIVATE -static -s)
