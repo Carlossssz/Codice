@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="google-site-verification" content="wJEaWcFDzvdWHq1uQMZ-1fB91jaLIdvYvIZ68YyECBE">
-  <title>Códice: leitor de EPUB</title>
-  <meta name="description" content="Códice é um leitor de livros EPUB para Android que guarda seus livros no seu próprio Google Drive.">
+  <title>Códice: leitor de EPUB e PDF</title>
+  <meta name="description" content="Códice é um leitor de livros EPUB e PDF para Android e Windows que guarda seus livros no seu próprio Google Drive.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="estilo.css">
 </head>
@@ -13,7 +13,21 @@
   <main>
     <a class="marca" href="./"><img src="logo.svg" alt=""><span>Códice</span></a>
     <h1>Seus livros, do seu jeito, no seu Drive.</h1>
-    <p class="lead">Códice é um leitor de livros EPUB para Android. Ele mostra as páginas como num livro de papel, guarda suas citações e marcadores e, se você quiser, mantém sua biblioteca no seu próprio Google Drive.</p>
+    <p class="lead">Códice é um leitor de livros EPUB e PDF para Android e Windows. Ele mostra as páginas como num livro de papel, guarda suas citações e marcadores e, se você quiser, mantém sua biblioteca no seu próprio Google Drive.</p>
+
+    <!-- Always the latest release: GitHub sends releases/latest/download/<file>
+         to the newest release's attachment of that name (scripts/release.ps1). -->
+    <div class="baixar">
+      <a class="botao" href="https://github.com/Carlossssz/Codice/releases/latest/download/codice.apk">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4h10a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM11 17h2"/></svg>
+        <span><strong>Baixar para Android</strong><small>APK · Android 7 ou mais novo</small></span>
+      </a>
+      <a class="botao" href="https://github.com/Carlossssz/Codice/releases/latest/download/codice-setup.exe">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6l7-1v6.5H4ZM13 4.7 20 4v7.5h-7ZM4 12.5h7V19l-7-1ZM13 12.5h7V20l-7-.8Z"/></svg>
+        <span><strong>Baixar para Windows</strong><small>Instalador · Windows 10 e 11</small></span>
+      </a>
+    </div>
+    <p class="baixar-nota">Sempre a versão mais nova. O app avisa sozinho quando sai outra. No Android, permita a instalação de apps fora da Play Store quando ele pedir. As novidades de cada versão ficam nas <a href="https://github.com/Carlossssz/Codice/releases">versões publicadas</a>.</p>
 
     <div class="cartoes">
       <div class="cartao"><strong>Leitura confortável</strong><p>Páginas com virada animada, fontes, tamanhos, margens e cores de página à sua escolha.</p></div>

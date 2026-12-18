@@ -32,3 +32,16 @@ a { color: var(--ouro); }
 .nota { border-left: 3px solid var(--marcador); padding: 4px 0 4px 16px; color: var(--suave); }
 footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--linha); color: var(--suave); font-size: .9rem; }
 footer a { margin-right: 18px; }
+.baixar { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 26px; }
+.botao {
+  display: flex; align-items: center; gap: 14px; padding: 14px 18px; border-radius: 14px;
+  text-decoration: none; color: #2a1d0c; background: linear-gradient(180deg, #f0c27c, var(--ouro));
+  box-shadow: 0 6px 18px #0008; transition: transform .15s ease, filter .15s ease;
+}
+.botao:hover { transform: translateY(-1px); filter: brightness(1.06); }
+.botao:focus-visible { outline: 2px solid var(--texto); outline-offset: 3px; }
+.botao svg { width: 28px; height: 28px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.botao span { display: grid; line-height: 1.25; }
+.botao strong { font: 600 1.05rem Georgia, serif; }
+.botao small { font-size: .82rem; opacity: .75; }
+.baixar-nota { margin-top: 12px; font-size: .88rem; color: var(--suave); }
