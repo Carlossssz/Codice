@@ -1,5 +1,6 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import type { Session } from '../reader/readingSession'
+import { t, locale } from "../i18n/index.ts";
 
 export type BookSession = Session & { bookId: string }
 
@@ -88,18 +89,18 @@ export function bookStats(all: BookSession[], bookId: string, progress: number |
 
 /** "2 h 15 min", "45 min", "menos de 1 min". */
 export function duration(seconds: number) {
-  if (seconds < 60) return 'menos de 1 min'
+  if (seconds < 60) return t("menos de 1 min")
   const minutes = Math.round(seconds / 60)
   const hours = Math.floor(minutes / 60)
   const rest = minutes % 60
-  return hours ? (rest ? `${hours} h ${rest} min` : `${hours} h`) : `${minutes} min`
+  return hours ? (rest ? t("{0} h {1} min", hours, rest) : `${hours} h`) : `${minutes} min`
 }
 
 /** When the book would end, said in days. */
 export function finishText(days: number) {
-  if (days <= 0) return 'Hoje'
-  if (days === 1) return 'Amanhã'
-  return `Em ${days} dias`
+  if (days <= 0) return t("Hoje")
+  if (days === 1) return t("Amanhã")
+  return t("Em {0} dias", days)
 }
 
 /** A day as the book page says it: "hoje", "ontem" or "10 de dez.". */
@@ -107,5 +108,5 @@ export function dayText(time: number, now = Date.now()) {
   const days = Math.round((dayOf(now) - dayOf(time)) / DAY)
   if (days === 0) return 'hoje'
   if (days === 1) return 'ontem'
-  return new Date(time).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' })
+  return new Date(time).toLocaleDateString(locale, { day: 'numeric', month: 'short' })
 }

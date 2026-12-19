@@ -51,7 +51,7 @@ const count = page => page.locator('.reader-fullscreen-count').textContent()
 
 for (const version of [2, 3]) {
   test(`EPUB ${version} abre, vira páginas e restaura a posição pelo XPointer`, { skip }, async t => {
-    const context = await browser.newContext({ viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce', hasTouch: true })
+    const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce', hasTouch: true })
     t.after(() => context.close())
     const name = `travessias-${version}.epub`
     const { page, errors } = await openBook(context, name, await makeEpub(version))
@@ -86,7 +86,7 @@ for (const version of [2, 3]) {
 }
 
 test('A aparência pagina de novo sem perder o trecho, e a pesquisa alcança o terceiro capítulo', { skip }, async t => {
-  const context = await browser.newContext({ viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
+  const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
   t.after(() => context.close())
   const name = 'aparencia.epub'
   const { page, errors } = await openBook(context, name, await makeEpub(3))
@@ -129,7 +129,7 @@ test('A aparência pagina de novo sem perder o trecho, e a pesquisa alcança o t
 })
 
 test('A barra mantém a página durante o arraste e só navega ao soltar', { skip }, async t => {
-  const context = await browser.newContext({ viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
+  const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
   t.after(() => context.close())
   const name = 'arraste.epub'
   const { page } = await openBook(context, name, await makeEpub(3))
@@ -152,7 +152,7 @@ test('A barra mantém a página durante o arraste e só navega ao soltar', { ski
 })
 
 test('Um toque longo seleciona a palavra e a citação fica marcada na página', { skip }, async t => {
-  const context = await browser.newContext({ viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
+  const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
   t.after(() => context.close())
   const { page, errors } = await openBook(context, 'citacao.epub', await makeEpub(3))
   const area = await page.locator('.reader-host').boundingBox()
@@ -179,7 +179,7 @@ test('Um toque longo seleciona a palavra e a citação fica marcada na página',
 
 for (const spread of ['none', 'always']) {
   test(`A contagem confere com todas as viradas em layout ${spread}`, { skip }, async t => {
-    const context = await browser.newContext({ viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
+    const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
     t.after(() => context.close())
     const name = `contagem-${spread}.epub`
     const { page, errors } = await openBook(context, name, await makeEpub(2))

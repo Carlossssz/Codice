@@ -15,7 +15,7 @@ before(async () => {
   browser = await chromium.launch({
     channel: process.env.PLAYWRIGHT_CHANNEL || "msedge",
   });
-  page = await browser.newPage();
+  page = await browser.newPage({ locale: "pt-BR" });
   await page.goto(server.resolvedUrls.local[0]);
 });
 after(async () => {

@@ -1,6 +1,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { defaults, type Preferences } from './engine'
 import { rememberPaper } from './portalSetting'
+import { t } from "../i18n/index.ts";
 
 let pendingWrite: Promise<void> = Promise.resolve()
 
@@ -10,7 +11,7 @@ export async function loadPreferences(): Promise<Preferences> {
   const json = await invoke<string | null>('get_preferences')
   if (json == null) return defaults
   const raw = JSON.parse(json)
-  if (raw == null || typeof raw !== 'object') throw new Error('Formato de preferências inválido.')
+  if (raw == null || typeof raw !== 'object') throw new Error(t("Formato de preferências inválido."))
   const prefs = { ...defaults }
   const validMargin = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 64
   prefs.horizontalMargin = Math.round(validMargin(raw.horizontalMargin) ? raw.horizontalMargin :

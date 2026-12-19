@@ -1,4 +1,5 @@
 import { useRef, type CSSProperties } from 'react'
+import { t } from "../i18n/index.ts";
 
 export function PageSlider({ page, total, disabled, unit, chapterOnly, onSeek, onCancel }: {
   page: number
@@ -11,8 +12,8 @@ export function PageSlider({ page, total, disabled, unit, chapterOnly, onSeek, o
 }) {
   const pointer = useRef<number | null>(null)
   return <input className="reader-page-slider" type="range" min={1} max={total} value={page}
-    disabled={disabled || total <= 1} aria-label={chapterOnly ? 'Progresso no capítulo' : 'Progresso no livro'}
-    aria-valuetext={`${unit} ${page} de ${total}`}
+    disabled={disabled || total <= 1} aria-label={chapterOnly ? t("Progresso no capítulo") : t("Progresso no livro")}
+    aria-valuetext={t("{0} {1} de {2}", t(unit), page, total)}
     style={{ '--position': `${100 * (page - 1) / Math.max(1, total - 1)}%` } as CSSProperties}
     onPointerDown={event => {
       if (event.isPrimary && event.button === 0) {

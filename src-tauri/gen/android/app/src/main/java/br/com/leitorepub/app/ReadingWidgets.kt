@@ -128,12 +128,12 @@ internal object ReadingWidgets {
             ring = RectF((width - size) / 2, pad, (width + size) / 2, pad + size)
             week = RectF(pad, ring.bottom + pad * 0.6f, width - pad, height - pad * 0.8f)
         }
-        drawRing(canvas, goal, ring)
-        drawWeek(canvas, goal, week)
+        drawRing(context, canvas, goal, ring)
+        drawWeek(context, canvas, goal, week)
         return out
     }
 
-    private fun drawRing(canvas: Canvas, goal: Goal, box: RectF) {
+    private fun drawRing(context: Context, canvas: Canvas, goal: Goal, box: RectF) {
         val stroke = box.width() * 0.075f
         val oval = RectF(box).apply { inset(stroke / 2, stroke / 2) }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke; strokeCap = Paint.Cap.ROUND }
@@ -152,14 +152,14 @@ internal object ReadingWidgets {
         text.color = if (share >= 1f) GREEN_LIGHT else GOLD; text.textSize = box.width() * 0.3f; text.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         canvas.drawText((today.seconds / 60).toString(), box.centerX(), box.centerY() + text.textSize * 0.2f, text)
         text.color = MUTED; text.textSize = box.width() * 0.1f; text.typeface = Typeface.DEFAULT
-        canvas.drawText("de ${goalText(today.goal)}", box.centerX(), box.centerY() + box.width() * 0.22f, text)
+        canvas.drawText(context.getString(R.string.reading_widget_of, goalText(today.goal)), box.centerX(), box.centerY() + box.width() * 0.22f, text)
     }
 
-    private fun drawWeek(canvas: Canvas, goal: Goal, box: RectF) {
+    private fun drawWeek(context: Context, canvas: Canvas, goal: Goal, box: RectF) {
         val columns = 7
         val column = box.width() / columns
         val done = goal.week.count { it.met }
-        val title = if (done == 7) "Semana vencida!" else "$done de 7 dias"
+        val title = if (done == 7) context.getString(R.string.reading_widget_week_done) else context.getString(R.string.reading_widget_week, done)
         val circle = minOf(column * 0.78f, box.height() * 0.36f)
         val letterSize = circle * 0.42f
         val titleSize = minOf(circle * 0.5f, box.width() / 14f)
@@ -172,7 +172,8 @@ internal object ReadingWidgets {
         canvas.drawText(title, box.centerX(), y + titleSize, text)
         y += titleSize * 1.9f
         text.textSize = letterSize
-        val initials = arrayOf("S", "T", "Q", "Q", "S", "S", "D") // Monday first, as java.time counts
+        // Monday first, as java.time counts; in the language of the device.
+        val initials = java.time.DayOfWeek.values().map { it.getDisplayName(java.time.format.TextStyle.NARROW, java.util.Locale.getDefault()).uppercase(java.util.Locale.getDefault()) }
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         for ((index, day) in goal.week.withIndex()) {
             val cx = box.left + column * (index + 0.5f)

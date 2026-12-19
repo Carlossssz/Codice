@@ -2,6 +2,7 @@
 // square the person framed and made small, since it travels to every device of
 // the account in the list of profiles (src-tauri/src/profiles.rs).
 import { encodeGif, type GifFrame } from './gif'
+import { t } from "../i18n/index.ts";
 
 /** The part of the picture kept, in its own pixels. */
 export type Crop = { x: number; y: number; side: number }
@@ -13,8 +14,8 @@ const BACKGROUND = '#1b1916'
 const FRAME_LIMIT = 120
 
 export async function openPicture(file: File): Promise<Picture> {
-  if (!file.type.startsWith('image/')) throw new Error('Escolha uma foto ou um GIF.')
-  const bitmap = await createImageBitmap(file).catch(() => { throw new Error('Não foi possível abrir esta imagem.') })
+  if (!file.type.startsWith('image/')) throw new Error(t("Escolha uma foto ou um GIF."))
+  const bitmap = await createImageBitmap(file).catch(() => { throw new Error(t("Não foi possível abrir esta imagem.")) })
   const picture = { file, url: URL.createObjectURL(file), width: bitmap.width, height: bitmap.height, animated: file.type === 'image/gif' }
   bitmap.close()
   return picture
@@ -60,7 +61,7 @@ type DecoderClass = new (init: { data: ArrayBuffer; type: string }) => Decoder
 /** Every frame of the GIF, framed, at a few sizes until it fits. */
 async function animated(picture: Picture, crop: Crop): Promise<string> {
   const ImageDecoder = (globalThis as { ImageDecoder?: DecoderClass }).ImageDecoder
-  if (!ImageDecoder) throw new Error('Este aparelho não consegue recortar GIFs.')
+  if (!ImageDecoder) throw new Error(t("Este aparelho não consegue recortar GIFs."))
   const decoder = new ImageDecoder({ data: await picture.file.arrayBuffer(), type: 'image/gif' })
   try {
     await decoder.tracks.ready
@@ -90,7 +91,7 @@ async function animated(picture: Picture, crop: Crop): Promise<string> {
       const url = dataUrl(encodeGif(frames, size), 'image/gif')
       if (url.length <= GIF_LIMIT) return url
     }
-    throw new Error('Este GIF é longo demais. Escolha um mais curto.')
+    throw new Error(t("Este GIF é longo demais. Escolha um mais curto."))
   } finally {
     decoder.close()
   }

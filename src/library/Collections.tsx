@@ -3,6 +3,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import type { Book } from "./catalog";
 import { Icon } from "./Icon";
+import { t, tm } from "../i18n/index.ts";
 
 export interface Collection { id: string; name: string; books: string[] }
 export const listCollections = () => invoke<Collection[]>("list_collections");
@@ -18,18 +19,18 @@ export interface GroupKind {
   setBook: (id: string, bookId: string, included: boolean) => Promise<unknown>;
 }
 const collectionKind: GroupKind = {
-  noun: "coleção", toList: "às coleções", placeholder: "Nome da coleção",
+  noun: t("coleção"), toList: t("às coleções"), placeholder: t("Nome da coleção"),
   rename: (id, name) => invoke("rename_collection", { id, name }),
   remove: id => invoke("delete_collection", { id }),
   setBook: setMembership,
 };
 
 const norm = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("pt");
-const count = (n: number) => n === 1 ? "1 livro" : n + " livros";
+const count = (n: number) => n === 1 ? t("1 livro") : t("{0} livros", n);
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
 /** A small sheet that asks for a collection's name, to create or rename it. */
-export function NameDialog({ title, initial = "", action, onSave, onClose, placeholder = "Nome da coleção" }: {
+export function NameDialog({ title, initial = "", action, onSave, onClose, placeholder = t("Nome da coleção") }: {
   title: string; initial?: string; action: string; placeholder?: string;
   onSave: (name: string) => Promise<void>; onClose: () => void;
 }) {
@@ -50,9 +51,9 @@ export function NameDialog({ title, initial = "", action, onSave, onClose, place
       <header className="sheet-header"><h2>{title}</h2></header>
       <input value={name} maxLength={200} placeholder={placeholder} aria-label={placeholder} autoFocus
         onChange={e => setName(e.target.value)}/>
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{tm(error)}</p>}
       <div className="collection-buttons">
-        <button type="button" disabled={busy} onClick={onClose}>Cancelar</button>
+        <button type="button" disabled={busy} onClick={onClose}>{t("Cancelar")}</button>
         <button type="submit" className="collection-primary" disabled={busy || !name.trim()}>{action}</button>
       </div>
     </form>
@@ -83,11 +84,11 @@ export function CollectionTiles({ books, items, open, refresh }: {
   return <>
     {!items.length && <div className="collections-intro">
       <span className="settings-icon"><Icon name="folder"/></span>
-      <p>Coleções juntam livros do jeito que você quiser: um tema, um curso, uma estante para as férias. Um livro pode estar em várias.</p>
+      <p>{t("Coleções juntam livros do jeito que você quiser: um tema, um curso, uma estante para as férias. Um livro pode estar em várias.")}</p>
     </div>}
-    {searching && <label className="library-search"><Icon name="search"/><input type="search" aria-label="Buscar coleção"
-      placeholder="Buscar coleção ou livro" value={query} onChange={e => setQuery(e.target.value)}/></label>}
-    {needle && !shown.length && <p className="collections-none">Nenhuma coleção encontrada.</p>}
+    {searching && <label className="library-search"><Icon name="search"/><input type="search" aria-label={t("Buscar coleção")}
+      placeholder={t("Buscar coleção ou livro")} value={query} onChange={e => setQuery(e.target.value)}/></label>}
+    {needle && !shown.length && <p className="collections-none">{t("Nenhuma coleção encontrada.")}</p>}
     <div className="collection-tiles">
       {shown.map(collection => <button key={collection.id} className="collection-tile" onClick={() => open(collection.id)}>
         <Mosaic covers={members(collection).map(book => book.cover)}/>
@@ -96,10 +97,10 @@ export function CollectionTiles({ books, items, open, refresh }: {
       </button>)}
       {!needle && <button className="collection-tile collection-new" onClick={() => setCreating(true)}>
         <span className="collection-mosaic" aria-hidden="true"><Icon name="plus"/></span>
-        <span className="collection-tile-name">Nova coleção</span>
+        <span className="collection-tile-name">{t("Nova coleção")}</span>
       </button>}
     </div>
-    {creating && <NameDialog title="Nova coleção" action="Criar" onClose={() => setCreating(false)}
+    {creating && <NameDialog title={t("Nova coleção")} action={t("Criar")} onClose={() => setCreating(false)}
       onSave={async name => { const id = await createCollection(name); await refresh(); open(id); }}/>}
   </>;
 }
@@ -127,55 +128,55 @@ export function CollectionBar({ books, collection, close, refresh, header, kind:
   const shown = books.filter(book => norm(book.title + " " + book.author).includes(norm(query.trim())));
   return <>
     {header && createPortal(<>
-      <button className="icon-button" aria-label={"Voltar " + k.toList} onClick={close}><Icon name="back"/></button>
+      <button className="icon-button" aria-label={t("Voltar {0}", k.toList)} onClick={close}><Icon name="back"/></button>
       <div className="collection-bar-title"><h1>{collection.name}</h1><span>{count(collection.books.length)}</span></div>
-      <button className="icon-button" aria-label={"Renomear " + k.noun} onClick={() => setDialog("rename")}><Icon name="pencil"/></button>
-      <button className="icon-button" aria-label={"Excluir " + k.noun} onClick={() => setDialog("delete")}><Icon name="trash"/></button>
+      <button className="icon-button" aria-label={t("Renomear {0}", k.noun)} onClick={() => setDialog("rename")}><Icon name="pencil"/></button>
+      <button className="icon-button" aria-label={t("Excluir {0}", k.noun)} onClick={() => setDialog("delete")}><Icon name="trash"/></button>
     </>, header)}
-    <button className="collection-add" aria-label="Adicionar livros" title="Adicionar livros"
+    <button className="collection-add" aria-label={t("Adicionar livros")} title={t("Adicionar livros")}
       onClick={() => { setQuery(""); setDialog("add"); }}><Icon name="plus"/></button>
-    {error && !dialog && <p role="alert">{error}</p>}
-    {dialog === "rename" && <NameDialog title={"Renomear " + k.noun} placeholder={k.placeholder} initial={collection.name} action="Salvar"
+    {error && !dialog && <p role="alert">{tm(error)}</p>}
+    {dialog === "rename" && <NameDialog title={t("Renomear {0}", k.noun)} placeholder={k.placeholder} initial={collection.name} action={t("Salvar")}
       onClose={() => setDialog("")}
       onSave={async name => { await k.rename(collection.id, name); await refresh(); }}/>}
-    {dialog === "delete" && <dialog className="book-sheet" aria-label={"Excluir " + k.noun}
+    {dialog === "delete" && <dialog className="book-sheet" aria-label={t("Excluir {0}", k.noun)}
       ref={el => { if (el && !el.open) el.showModal(); }}
       onCancel={e => { e.preventDefault(); if (!busy) setDialog(""); }}
       onClick={e => { if (!busy && e.target === e.currentTarget) setDialog(""); }}>
       <div className="sheet-content">
-        <header className="sheet-header"><h2>Excluir “{collection.name}”?</h2></header>
-        <p className="sheet-text">Só a {k.noun} é excluída. Os livros continuam na biblioteca.</p>
-        {error && <p role="alert">{error}</p>}
+        <header className="sheet-header"><h2>{t("Excluir “{0}”?", collection.name)}</h2></header>
+        <p className="sheet-text">{t("Só a {0} é excluída. Os livros continuam na biblioteca.", k.noun)}</p>
+        {error && <p role="alert">{tm(error)}</p>}
         <div className="collection-buttons">
-          <button disabled={busy} onClick={() => setDialog("")}>Cancelar</button>
+          <button disabled={busy} onClick={() => setDialog("")}>{t("Cancelar")}</button>
           <button className="collection-danger" disabled={busy} onClick={() => void run(async () => {
             await k.remove(collection.id);
             setDialog(""); close();
-          })}>Excluir {k.noun}</button>
+          })}>{t("Excluir {0}", k.noun)}</button>
         </div>
       </div>
     </dialog>}
-    {dialog === "add" && <dialog className="book-sheet collection-picker" aria-label={"Livros de " + collection.name}
+    {dialog === "add" && <dialog className="book-sheet collection-picker" aria-label={t("Livros de {0}", collection.name)}
       ref={el => { if (el && !el.open) { el.showModal(); (document.activeElement as HTMLElement | null)?.blur(); } }}
       onCancel={e => { e.preventDefault(); setDialog(""); }}
       onClick={e => { if (e.target === e.currentTarget) setDialog(""); }}>
       <div className="sheet-content">
-        <header className="sheet-header"><div><h2>Livros da {k.noun}</h2><p>Toque para pôr ou tirar de “{collection.name}”</p></div></header>
-        {books.length > 6 && <input type="search" value={query} placeholder="Buscar livro" aria-label="Buscar livro" onChange={e => setQuery(e.target.value)}/>}
+        <header className="sheet-header"><div><h2>{t("Livros da {0}", k.noun)}</h2><p>{t("Toque para pôr ou tirar de “{0}”", collection.name)}</p></div></header>
+        {books.length > 6 && <input type="search" value={query} placeholder={t("Buscar livro")} aria-label={t("Buscar livro")} onChange={e => setQuery(e.target.value)}/>}
         <div className="collection-picker-list">
           {shown.map(book => {
             const included = collection.books.includes(book.id);
             return <button key={book.id} role="checkbox" aria-checked={included} disabled={busy}
               onClick={() => void run(() => k.setBook(collection.id, book.id, !included))}>
               {book.cover ? <img alt="" src={book.cover}/> : <span className="collection-blank"/>}
-              <span className="collection-picker-text"><strong>{book.title}</strong><small>{book.author || "Autoria desconhecida"}</small></span>
+              <span className="collection-picker-text"><strong>{book.title}</strong><small>{book.author || t("Autoria desconhecida")}</small></span>
               <span className="collection-check" aria-hidden="true">{included && <Icon name="tick"/>}</span>
             </button>;
           })}
-          {!books.length && <p className="sheet-text">Importe um livro para adicioná-lo à {k.noun}.</p>}
+          {!books.length && <p className="sheet-text">{t("Importe um livro para adicioná-lo à {0}.", k.noun)}</p>}
         </div>
-        {error && <p role="alert">{error}</p>}
-        <div className="collection-buttons"><button className="collection-primary" onClick={() => setDialog("")}>Pronto</button></div>
+        {error && <p role="alert">{tm(error)}</p>}
+        <div className="collection-buttons"><button className="collection-primary" onClick={() => setDialog("")}>{t("Pronto")}</button></div>
       </div>
     </dialog>}
   </>;

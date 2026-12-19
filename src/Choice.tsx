@@ -1,5 +1,6 @@
 import { useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { t } from "./i18n/index.ts";
 
 export type Option<T extends string> = { value: T; label: string; compactLabel?: string; icon?: ReactNode; ariaLabel?: string };
 
@@ -24,7 +25,7 @@ export function Picker({ label, trigger, children, className, dialogClassName, d
       onClick={e => { if (e.target === e.currentTarget) close(); }}>
       <div className="sheet-content">
         <header className="sheet-header"><h2>{label}</h2>
-          <button type="button" className="picker-close" aria-label="Fechar" onClick={close}>×</button>
+          <button type="button" className="picker-close" aria-label={t("Fechar")} onClick={close}>×</button>
         </header>
         {children(close)}
       </div>

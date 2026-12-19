@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Chapter as OutlineItem } from './era'
 import type { ReadingItem } from './readingItems'
+import { t, tm } from "../i18n/index.ts";
 
-const tabs = ['Capítulos', 'Marcadores', 'Citações'] as const
+const tabs = ["Capítulos", "Marcadores", "Citações"] as const // i18n-keys
 type IndexTab = typeof tabs[number]
 export type Chapter = { title: string; target: string | number; children: Chapter[] }
 
@@ -37,7 +38,7 @@ function ChapterList({ chapters, go, collapsed, toggle, id = 'chapter' }: {
   return <ol className="reader-chapters" id={id} hidden={collapsed.has(id)}>{chapters.map((chapter, index) => {
     const branch = id + '-' + index
     const expanded = !collapsed.has(branch)
-    const title = chapter.title || 'Sem título'
+    const title = chapter.title || t("Sem título")
     return <li key={branch}>
       <div className="reader-chapter-row">
         <button className="reader-chapter-link" onClick={() => {
@@ -45,7 +46,7 @@ function ChapterList({ chapters, go, collapsed, toggle, id = 'chapter' }: {
           else if (chapter.children.length) toggle(branch)
         }}>{title}</button>
         {chapter.children.length > 0 && <button className="reader-chapter-toggle" aria-controls={branch} aria-expanded={expanded}
-          aria-label={(expanded ? 'Recolher ' : 'Expandir ') + title} onClick={() => toggle(branch)}>
+          aria-label={(expanded ? t("Recolher ") : t("Expandir ")) + title} onClick={() => toggle(branch)}>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2"><path d="m6 9 6 6 6-6"/></svg>
         </button>}
       </div>
@@ -65,7 +66,7 @@ export function ReaderIndex({ open, chapters, items, close, go, openItem, remove
   saving: boolean
   error: string
 }) {
-  const [tab, setTab] = useState<IndexTab>('Capítulos')
+  const [tab, setTab] = useState<IndexTab>("Capítulos")
   const [chapterState, setChapterState] = useState<Set<string> | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
@@ -83,21 +84,21 @@ export function ReaderIndex({ open, chapters, items, close, go, openItem, remove
   return <dialog className="book-sheet reader-index" aria-labelledby="reader-index-title" ref={dialog} onCancel={close}>
     {open && <div className="reader-index-layout">
       <header className="reader-index-header">
-        <button aria-label="Voltar ao livro" onClick={close}>
+        <button aria-label={t("Voltar ao livro")} onClick={close}>
           <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2"><path d="M20 12H4m6-6-6 6 6 6"/></svg>
         </button>
-        <h2 id="reader-index-title">Conteúdo do livro</h2>
+        <h2 id="reader-index-title">{t("Conteúdo do livro")}</h2>
       </header>
-      <div className="reader-index-tabs" role="group" aria-label="Seções do livro">
+      <div className="reader-index-tabs" role="group" aria-label={t("Seções do livro")}>
         {tabs.map(name => <button key={name} aria-pressed={tab === name} onClick={() => {
           setTab(name)
           if (scroller.current) scroller.current.scrollTop = 0
-        }}>{name}</button>)}
+        }}>{t(name)}</button>)}
       </div>
       <div className="reader-index-scroll" ref={scroller}>
         {tab === 'Capítulos' ? <>
           {branches.length > 0 && <button className="reader-branch-action"
-            onClick={() => setChapterState(new Set(allCollapsed ? [] : branches))}>{allCollapsed ? 'Expandir todos' : 'Recolher todos'}</button>}
+            onClick={() => setChapterState(new Set(allCollapsed ? [] : branches))}>{allCollapsed ? t("Expandir todos") : t("Recolher todos")}</button>}
           <ChapterList chapters={chapters} go={go} collapsed={collapsed} toggle={id => setChapterState(current => {
             const next = new Set(current ?? branches)
             if (next.has(id)) next.delete(id)
@@ -110,9 +111,9 @@ export function ReaderIndex({ open, chapters, items, close, go, openItem, remove
               <strong>{item.label}</strong>{item.excerpt && <span>{item.excerpt}</span>}
             </button>
             <button className="reader-remove-item" disabled={saving}
-              aria-label={'Remover ' + (item.excerpt ? 'citação' : 'marcador') + ' de ' + item.label} onClick={() => remove(item)}>×</button>
-          </li>)}</ul> : <p className="reader-index-empty">{tab === 'Marcadores' ? 'Toque no alfinete ao lado da contagem para marcar uma página.' : 'Selecione um trecho do livro para salvar uma citação.'}</p>}
-          {error && <p role="alert">{error}</p>}
+              aria-label={t("Remover {0} de {1}", (item.excerpt ? t("citação") : t("marcador")), item.label)} onClick={() => remove(item)}>×</button>
+          </li>)}</ul> : <p className="reader-index-empty">{tab === 'Marcadores' ? t("Toque no alfinete ao lado da contagem para marcar uma página.") : t("Selecione um trecho do livro para salvar uma citação.")}</p>}
+          {error && <p role="alert">{tm(error)}</p>}
         </>}
       </div>
     </div>}

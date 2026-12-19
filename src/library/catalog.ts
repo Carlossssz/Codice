@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isPdf, readMetadata, readPdfMetadata, type Metadata } from "./metadata";
+import { t } from "../i18n/index.ts";
 
 export interface Book extends Metadata {
   id: string;
@@ -36,17 +37,17 @@ function readImportFile(file: File, onProgress: (fraction: number) => void) {
     const reader = new FileReader();
     reader.onprogress = event => { if (event.lengthComputable && event.total) onProgress(event.loaded / event.total); };
     reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = () => reject(reader.error ?? new Error("Não foi possível ler o arquivo."));
-    reader.onabort = () => reject(new Error("A leitura do arquivo foi interrompida."));
+    reader.onerror = () => reject(reader.error ?? new Error(t("Não foi possível ler o arquivo.")));
+    reader.onabort = () => reject(new Error(t("A leitura do arquivo foi interrompida.")));
     reader.readAsArrayBuffer(file);
   });
 }
 
 export async function importBook(file: File, onProgress: (fraction: number) => void, prepare: PreparePages) {
-  if (!/\.(epub|pdf)$/i.test(file.name)) throw new Error("Selecione um arquivo .epub ou .pdf.");
+  if (!/\.(epub|pdf)$/i.test(file.name)) throw new Error(t("Selecione um arquivo .epub ou .pdf."));
   if (file.size > 64 * 1024 * 1024)
     throw new Error(
-      "O limite de importação desta versão é 64 MiB por arquivo.",
+      t("O limite de importação desta versão é 64 MiB por arquivo."),
     );
   const buffer = await readImportFile(file, fraction => onProgress(fraction * .4));
   onProgress(.4);
@@ -84,7 +85,7 @@ export async function importReceivedBook(token: string, filename: string, onProg
   const payload = await invoke<ArrayBuffer | number[]>("receive_external_epub", { token });
   const packet = payload instanceof ArrayBuffer ? payload : Uint8Array.from(payload).buffer;
   const id = new TextDecoder().decode(packet.slice(0, 64));
-  if (!/^[a-f0-9]{64}$/.test(id) || packet.byteLength <= 64) throw new Error("EPUB recebido inválido.");
+  if (!/^[a-f0-9]{64}$/.test(id) || packet.byteLength <= 64) throw new Error(t("EPUB recebido inválido."));
   const bytes = packet.slice(64);
   onProgress(.85);
   await commitBook(id, bytes, filename, prepare, () => onProgress(.94));

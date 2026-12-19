@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { duration } from "./readingStats";
+import { t } from "../i18n/index.ts";
 
 const ITEM = 48;
 /** Copies of the numbers in a wheel: it is brought back to the middle copy
@@ -50,25 +51,25 @@ export function GoalPicker({ current, note, onClose, onPick }: {
   const [minutes, setMinutes] = useState(0);
   const total = hours * 60 + minutes;
   const changed = total > 0 && total !== current;
-  return <dialog className="book-sheet goal-picker" aria-label="Meta diária"
+  return <dialog className="book-sheet goal-picker" aria-label={t("Meta diária")}
     ref={el => { if (el && !el.open) el.showModal(); }}
     onCancel={e => { e.preventDefault(); onClose(); }}
     onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
     <div className="sheet-content">
-      <header className="sheet-header"><h2>Meta diária</h2></header>
-      <p className="goal-picker-current">Agora: {duration(current * 60)} por dia</p>
+      <header className="sheet-header"><h2>{t("Meta diária")}</h2></header>
+      <p className="goal-picker-current">{t("Agora: {0} por dia", duration(current * 60))}</p>
       <div className="goal-wheels">
         <div className="goal-wheels-band" aria-hidden="true"/>
-        <Wheel count={24} label="Horas" onChange={setHours}/>
+        <Wheel count={24} label={t("Horas")} onChange={setHours}/>
         <span className="goal-wheels-unit">h</span>
-        <Wheel count={60} label="Minutos" onChange={setMinutes}/>
+        <Wheel count={60} label={t("Minutos")} onChange={setMinutes}/>
         <span className="goal-wheels-unit">min</span>
       </div>
-      <p className="goal-picker-note">{total === 0 ? "Gire as rodas para escolher o tempo por dia."
-        : changed ? note(total) : "Essa já é a meta atual."}</p>
+      <p className="goal-picker-note">{total === 0 ? t("Gire as rodas para escolher o tempo por dia.")
+        : changed ? note(total) : t("Essa já é a meta atual.")}</p>
       <div className="collection-buttons">
-        <button onClick={onClose}>Cancelar</button>
-        <button className="collection-primary" disabled={!changed} onClick={() => onPick(total)}>Definir meta</button>
+        <button onClick={onClose}>{t("Cancelar")}</button>
+        <button className="collection-primary" disabled={!changed} onClick={() => onPick(total)}>{t("Definir meta")}</button>
       </div>
     </div>
   </dialog>;

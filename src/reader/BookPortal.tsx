@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import './portal.css'
 import { openingAnimation, rememberPaper, rememberedInk, rememberedPaper } from './portalSetting'
+import { t, tm } from "../i18n/index.ts";
 
 // The library shows the portal while the reader's code loads, and the reader
 // shows its own until the first page is ready. Sharing the start time keeps
@@ -381,14 +382,14 @@ export function BookPortal({ paper, ink, leaving, status, error, onBack, intro =
 
   // With the animation turned off, the plain opening screen from before.
   if (!animated) return leaving ? null : <div className="reader-opening" role="status">
-    <p>{error || status}</p>
-    {error && <button onClick={onBack}>Voltar à biblioteca</button>}
+    <p>{tm(error) || status}</p>
+    {error && <button onClick={onBack}>{t("Voltar à biblioteca")}</button>}
   </div>
 
   return <div className={'reader-portal' + (leaving ? ' leaving' : ' reader-opening')}>
     <canvas ref={canvas} className="reader-portal-sky" aria-hidden="true"/>
-    <p role="status" className={'reader-portal-status' + (error ? ' error' : '')}>{error || status}</p>
+    <p role="status" className={'reader-portal-status' + (error ? ' error' : '')}>{tm(error) || status}</p>
     {/* Hidden at first; it fades in if opening takes long, or at once on an error. */}
-    {!leaving && <button className={'reader-portal-back' + (error ? ' now' : '')} onClick={onBack}>Voltar à biblioteca</button>}
+    {!leaving && <button className={'reader-portal-back' + (error ? ' now' : '')} onClick={onBack}>{t("Voltar à biblioteca")}</button>}
   </div>
 }

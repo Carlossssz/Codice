@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { era, type SearchHit } from './era'
+import { t } from "../i18n/index.ts";
 
 /** Pages searched per engine request, so results arrive while the search runs. */
 const chunk = 60
@@ -37,7 +38,7 @@ export function Search({ bookId, pages, onShow, onClose, onSelect }: {
     work.current = task
     lastQuery.current = term
     setMatches([])
-    setStatus('Pesquisando…')
+    setStatus(t("Pesquisando…"))
     const found: SearchHit[] = []
     try {
       for (let from = 0; from < pages && !task.signal.aborted; from += chunk) {
@@ -46,17 +47,17 @@ export function Search({ bookId, pages, onShow, onClose, onSelect }: {
         if (!hits.length) continue
         found.push(...hits)
         setMatches([...found])
-        setStatus(`Pesquisando… ${Math.round(100 * Math.min(pages, from + chunk) / pages)}%`)
+        setStatus(t("Pesquisando… {0}%", Math.round(100 * Math.min(pages, from + chunk) / pages)))
       }
       if (task.signal.aborted) return
       setStatus(found.length + (found.length === 1 ? ' resultado' : ' resultados'))
     } catch (error) { if (!task.signal.aborted) setStatus(String(error)) }
     finally { if (work.current === task) work.current = null }
   }
-  return <section className="reader-search" aria-label="Pesquisa no livro">
+  return <section className="reader-search" aria-label={t("Pesquisa no livro")}>
     <form onSubmit={e => { e.preventDefault(); void runSearch() }}>
-      <input autoFocus aria-label="Texto a pesquisar" type="search" placeholder="Palavra ou frase" value={query} onChange={e => setQuery(e.target.value)}/>
-      <button>Buscar</button><button type="button" onClick={onClose}>Fechar pesquisa</button>
+      <input autoFocus aria-label={t("Texto a pesquisar")} type="search" placeholder={t("Palavra ou frase")} value={query} onChange={e => setQuery(e.target.value)}/>
+      <button>{t("Buscar")}</button><button type="button" onClick={onClose}>{t("Fechar pesquisa")}</button>
     </form>
     <span role="status">{status}</span>
     {matches.length > 0 && <ol>{matches.map((hit, index) =>

@@ -3,6 +3,7 @@ import { paint, type PageCache } from './era'
 import type { MarkIndex, MarkRect } from './highlights'
 import { MarkLayer } from './MarkLayer'
 import { exitTime } from './BookPortal'
+import { t } from "../i18n/index.ts";
 
 const translate = (x: number) => `translateX(${x}px)`
 export const previewDistance = 10
@@ -292,7 +293,7 @@ export function PagePreviews({ cache, marks, found, trackRef, current, total, co
     const prefix = Math.abs(position) === 1 ? '' : 'ahead-'
     const side = centered ? 'center' : prefix + (position < 0 ? 'left' : 'right')
     const forward = page === next[0]
-    const label = centered ? 'Voltar à leitura em tela cheia' : forward ? 'Prévia da próxima página' : 'Prévia da página anterior'
+    const label = centered ? t("Voltar à leitura em tela cheia") : forward ? t("Prévia da próxima página") : t("Prévia da página anterior")
     const style = { ...paperStyle, '--preview-x': `${position * 76}%` } as CSSProperties
     return <div key={page} className={`reader-preview-card reader-preview-${side}`} style={style}>
       <div className="reader-preview-content" aria-hidden="true" inert style={{ width, height }}>

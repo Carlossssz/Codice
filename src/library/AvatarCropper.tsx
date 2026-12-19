@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "./Icon";
 import { cutPicture, type Picture } from "./avatarImage";
+import { t, tm } from "../i18n/index.ts";
 
 type Props = { picture: Picture; onCancel: () => void; onDone: (icon: string) => void };
 type Point = { x: number; y: number };
@@ -82,10 +83,10 @@ export function AvatarCropper({ picture, onCancel, onDone }: Props) {
 
   return <div className="profiles-crop">
     <header className="profiles-bar">
-      <button className="profiles-icon-button" aria-label="Cancelar" disabled={busy} onClick={onCancel}><Icon name="close"/></button>
-      <h1>Ajustar {picture.animated ? "GIF" : "foto"}</h1>
+      <button className="profiles-icon-button" aria-label={t("Cancelar")} disabled={busy} onClick={onCancel}><Icon name="close"/></button>
+      <h1>{t("Ajustar {0}", picture.animated ? "GIF" : "foto")}</h1>
     </header>
-    <p className="profiles-hint">Arraste para posicionar. Afaste dois dedos para aproximar.</p>
+    <p className="profiles-hint">{t("Arraste para posicionar. Afaste dois dedos para aproximar.")}</p>
     <div ref={stage} className="crop-stage" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onWheel={event => zoomTo(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1))}>
       {side > 0 && <img src={picture.url} alt="" draggable={false} style={{
@@ -95,18 +96,18 @@ export function AvatarCropper({ picture, onCancel, onDone }: Props) {
       <span className="crop-ring" aria-hidden="true"/>
     </div>
     <label className="crop-zoom">
-      <span className="sr-only">Aproximar</span>
+      <span className="sr-only">{t("Aproximar")}</span>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="5"/></svg>
       <input type="range" min={1} max={MAX_ZOOM} step={0.01} value={zoom} disabled={busy}
         onChange={event => zoomTo(Number(event.target.value))}/>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/></svg>
     </label>
-    {error && <p className="profiles-error" role="alert">{error}</p>}
+    {error && <p className="profiles-error" role="alert">{tm(error)}</p>}
     <div className="profiles-actions">
       <button className="profiles-primary" disabled={busy || !side} onClick={() => void use()}>
-        {busy ? (picture.animated ? "Preparando o GIF…" : "Preparando…") : "Usar " + (picture.animated ? "este GIF" : "esta foto")}
+        {busy ? (picture.animated ? t("Preparando o GIF…") : t("Preparando…")) : t("Usar {0}", (picture.animated ? t("este GIF") : t("esta foto")))}
       </button>
-      <button className="profiles-secondary" disabled={busy} onClick={onCancel}>Cancelar</button>
+      <button className="profiles-secondary" disabled={busy} onClick={onCancel}>{t("Cancelar")}</button>
     </div>
   </div>;
 }

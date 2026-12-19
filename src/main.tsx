@@ -33,6 +33,7 @@ import "./style.css";
 import { BookPortal } from "./reader/BookPortal";
 import { listReadingItems } from "./reader/readingItems";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { t, tm } from "./i18n/index.ts";
 const loadReader = () => import("./reader/Reader");
 const Reader = lazy(loadReader);
 const transferShare = .55;
@@ -51,7 +52,7 @@ type ImportProgress = { name: string; percent: number | null };
 
 function ImportIndicator({ name, percent }: ImportProgress) {
   const done = percent === 100;
-  return <div className="import-indicator" role="progressbar" aria-label={done ? "Importação concluída" : "Baixando " + name}
+  return <div className="import-indicator" role="progressbar" aria-label={done ? t("Importação concluída") : t("Baixando {0}", name)}
     aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined} data-complete={done || undefined}>
     <svg viewBox="0 0 48 48" className="import-ring" aria-hidden="true">
       <circle cx="24" cy="24" r="21" className="import-ring-track"/>
@@ -135,8 +136,8 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
           await refresh();
           const offline = report.failed.length > 0 && report.failed.every(failure => offlineError.test(failure));
           if (offline) offlinePending.current = true;
-          if (offline) { if (!quiet) flash("Sem internet para sincronizar."); }
-          else if (report.failed.length) setErrorNotice({ title: "Alguns livros não foram sincronizados", message: report.failed.join("\n") });
+          if (offline) { if (!quiet) flash(t("Sem internet para sincronizar.")); }
+          else if (report.failed.length) setErrorNotice({ title: t("Alguns livros não foram sincronizados"), message: report.failed.join("\n") });
         } while (run.again);
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
@@ -145,8 +146,8 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
         // to the app does not try again right away (a screen Google opened
         // and closed also brings the app back), so errors can't repeat.
         else lastSync.current = Date.now();
-        if (offlineError.test(message)) { if (!quiet) flash("Sem internet para sincronizar."); }
-        else if (!(e instanceof GoogleCancelled)) setErrorNotice({ title: "Falha na sincronização com o Google Drive", message });
+        if (offlineError.test(message)) { if (!quiet) flash(t("Sem internet para sincronizar.")); }
+        else if (!(e instanceof GoogleCancelled)) setErrorNotice({ title: t("Falha na sincronização com o Google Drive"), message });
       } finally {
         syncRun.current = null;
         setSyncing(false);
@@ -181,7 +182,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
       changeAccount(saved);
       if (saved) void sync(true);
       else if (googleAvailable() && !welcomeSeen()) setWelcome(true);
-    }).catch(e => setErrorNotice({ title: "Falha ao ler a conta Google", message: String(e) }));
+    }).catch(e => setErrorNotice({ title: t("Falha ao ler a conta Google"), message: String(e) }));
   }, [changeAccount, sync]);
   const connectAccount = useCallback(async () => {
     try {
@@ -196,7 +197,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
       await leaveProfile();
       location.reload();
     } catch (e) {
-      if (!(e instanceof GoogleCancelled)) setErrorNotice({ title: "Falha ao conectar a conta Google", message: e instanceof Error ? e.message : String(e) });
+      if (!(e instanceof GoogleCancelled)) setErrorNotice({ title: t("Falha ao conectar a conta Google"), message: e instanceof Error ? e.message : String(e) });
     }
   }, [changeAccount, refresh, sync]);
   /** The list of profiles opens over the library, in this profile; it is left
@@ -217,7 +218,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
       changeAccount(null);
       await refresh();
     } catch (e) {
-      setErrorNotice({ title: "Falha ao desconectar a conta", message: String(e) });
+      setErrorNotice({ title: t("Falha ao desconectar a conta"), message: String(e) });
     }
   }, [changeAccount, refresh]);
   /** The book with its EPUB on the device, downloaded from Drive if needed. */
@@ -225,7 +226,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
     if (book.downloaded) return book;
     // The saved account, also when this runs before it was first read.
     const current = accountRef.current ?? await cloudAccount().catch(() => null);
-    if (!current || !book.onDrive) throw new Error("Conecte a conta Google para baixar este livro.");
+    if (!current || !book.onDrive) throw new Error(t("Conecte a conta Google para baixar este livro."));
     report?.(0);
     await downloadBook(current, book.id, fraction => report?.(Math.min(99, Math.round(fraction * 100))));
     const catalog = await listBooks();
@@ -260,7 +261,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
           : { id: source.id };
         const catalog = await listBooks();
         const found = catalog.find(item => item.id === id);
-        if (!found) throw new Error("Livro ausente da biblioteca.");
+        if (!found) throw new Error(t("Livro ausente da biblioteca."));
         if (request !== sequence) return;
         setBooks(catalog);
         refreshWidgets();
@@ -280,9 +281,9 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
         setOpened(current => at ? { book: current?.book.id === book.id ? current.book : book, at }
           : current?.book.id === book.id ? current : { book });
       } catch (error) {
-        if (request === sequence && offlineError.test(String(error))) flash("Sem internet para baixar o livro.");
+        if (request === sequence && offlineError.test(String(error))) flash(t("Sem internet para baixar o livro."));
         else if (request === sequence) {
-          setErrorNotice({ title: source.kind === "book" ? "Falha ao abrir o livro" : "Falha na importação",
+          setErrorNotice({ title: source.kind === "book" ? t("Falha ao abrir o livro") : t("Falha na importação"),
             message: error instanceof Error ? error.message : String(error) });
         }
       } finally {
@@ -292,7 +293,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
     return () => { sequence++; disconnect?.(); };
   }, [flushPosition, ensureDownloaded, sync, flash]);
   useEffect(() => {
-    if (isTauri()) refresh().catch(e => setErrorNotice({ title: "Falha ao carregar a biblioteca", message: String(e) }));
+    if (isTauri()) refresh().catch(e => setErrorNotice({ title: t("Falha ao carregar a biblioteca"), message: String(e) }));
   }, [refresh]);
   useEffect(() => {
     if (importing?.percent !== 100) return;
@@ -328,30 +329,30 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
       errors.push(String(e));
     } finally {
       setImporting(imported && !errors.length ? { name: "", percent: 100 } : null);
-      if (errors.length) setErrorNotice({ title: "Falha na importação", message: errors.join("\n") });
+      if (errors.length) setErrorNotice({ title: t("Falha na importação"), message: errors.join("\n") });
       setImportBusy(false);
     }
   }
   const [openingBook, setOpeningBook] = useState(false);
-  const [openingStatus, setOpeningStatus] = useState("Abrindo o livro…");
+  const [openingStatus, setOpeningStatus] = useState(t("Abrindo o livro…"));
   async function open(book: Book) {
     if (openingBook) return;
     const intent = ++openIntent.current;
     setOpeningBook(true);
-    setOpeningStatus("Abrindo o livro…");
+    setOpeningStatus(t("Abrindo o livro…"));
     try {
       const local = await ensureDownloaded(book, percent => {
-        if (intent === openIntent.current) setOpeningStatus(`Baixando do Google Drive… ${percent}%`);
+        if (intent === openIntent.current) setOpeningStatus(t("Baixando do Google Drive… {0}%", percent));
       });
       if (intent !== openIntent.current) return;
-      setOpeningStatus("Abrindo o livro…");
+      setOpeningStatus(t("Abrindo o livro…"));
       await loadReader();
       if (intent !== openIntent.current) return;
       setWriteError("");
       setOpened({ book: local });
     } catch (e) {
-      if (offlineError.test(String(e))) flash("Sem internet para baixar o livro.");
-      else setErrorNotice({ title: "Falha ao abrir o livro", message: String(e) });
+      if (offlineError.test(String(e))) flash(t("Sem internet para baixar o livro."));
+      else setErrorNotice({ title: t("Falha ao abrir o livro"), message: String(e) });
     } finally {
       setOpeningBook(false);
     }
@@ -359,14 +360,14 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
   /** A book only in Google Drive is downloaded when touched, not opened. */
   async function download(book: Book) {
     if (downloading.current.has(book.id)) return;
-    if (!navigator.onLine) { flash("Sem internet para baixar o livro."); return; }
+    if (!navigator.onLine) { flash(t("Sem internet para baixar o livro.")); return; }
     downloading.current.add(book.id);
     setDownloads(current => ({ ...current, [book.id]: 0 }));
     try {
       await ensureDownloaded(book, percent => setDownloads(current => ({ ...current, [book.id]: percent })));
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      flash(offlineError.test(message) ? "Sem internet para baixar o livro." : `Falha ao baixar “${book.title}”. ${message}`);
+      flash(offlineError.test(message) ? t("Sem internet para baixar o livro.") : t("Falha ao baixar “{0}”. {1}", book.title, message));
     } finally {
       downloading.current.delete(book.id);
       setDownloads(current => { const next = { ...current }; delete next[book.id]; return next; });
@@ -376,7 +377,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
   const recordProgress = useCallback((progress: number) => {
     if (!bookId) return;
     try { updateBookDetails(bookId, { progress }); }
-    catch (e) { setWriteError("Falha ao salvar o percentual de leitura. " + String(e)); }
+    catch (e) { setWriteError(t("Falha ao salvar o percentual de leitura. {0}", String(e))); }
   }, [bookId]);
   const record = useCallback(
     (cfi: string) => {
@@ -390,7 +391,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
           if (pending.current === update) pending.current = null;
           setWriteError("");
         })
-        .catch((e) => setWriteError("Falha ao salvar a posição. " + String(e)));
+        .catch((e) => setWriteError(t("Falha ao salvar a posição. {0}", String(e))));
     },
     [bookId],
   );
@@ -406,7 +407,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
       await refresh();
       syncIfPending();
     } catch (e) {
-      setErrorNotice({ title: "Falha ao voltar à biblioteca", message: String(e) });
+      setErrorNotice({ title: t("Falha ao voltar à biblioteca"), message: String(e) });
       setWriteError(String(e));
     } finally {
       closing.current = false;
@@ -462,7 +463,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
           books={books}
           importing={importBusy || !!receivingImport || openingBook || !isTauri()}
           opening={openingBook || !isTauri()}
-          status={isTauri() ? "" : "Abra o aplicativo Códice para acessar a biblioteca local."}
+          status={isTauri() ? "" : t("Abra o aplicativo Códice para acessar a biblioteca local.")}
           onImport={importFiles}
           onOpen={book => void (book.downloaded ? open(book) : download(book))}
           downloads={downloads}
@@ -509,12 +510,12 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
       {opened && (
       <div inert={!!readerSettings}>
       <Suspense fallback={<div className="library-opening">
-        <BookPortal leaving={false} status="Abrindo o leitor…" error="" intro={false} onBack={() => void close()}/>
+        <BookPortal leaving={false} status={t("Abrindo o leitor…")} error="" intro={false} onBack={() => void close()}/>
       </div>}>
-        {writeError && <p role="alert">{writeError}</p>}
+        {writeError && <p role="alert">{tm(writeError)}</p>}
         <ErrorBoundary key={opened.book.id} fallback={message => <div className="library-opening">
           <BookPortal leaving={false} status="" intro={false} onBack={() => void close()}
-            error={"O leitor encontrou um erro e foi fechado. " + message}/>
+            error={t("O leitor encontrou um erro e foi fechado. {0}", message)}/>
         </div>}>
         <Reader
           key={opened.book.id + (opened.at ?? "")}
@@ -543,8 +544,8 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
       {!opened && !openingBook && importProgress && <ImportIndicator {...importProgress}/>}
       {welcome && !opened && <Welcome onConnect={connectAccount} onSkip={() => setWelcome(false)}/>}
       {errorNotice && <div className="app-error-toast">
-        <div role="alert"><strong>{errorNotice.title}</strong><p>{errorNotice.message}</p></div>
-        <button type="button" aria-label="Fechar aviso" onClick={() => setErrorNotice(null)}>×</button>
+        <div role="alert"><strong>{errorNotice.title}</strong><p>{tm(errorNotice.message)}</p></div>
+        <button type="button" aria-label={t("Fechar aviso")} onClick={() => setErrorNotice(null)}>×</button>
       </div>}
       {toast && <div key={toast.key} className="app-toast" role="status">{toast.text}</div>}
     </>
@@ -579,7 +580,7 @@ function Root() {
     return <App profile={state.active} onProfileChanged={() => void load()}/>;
   }
   if (!state) return notice ? <div className="library-opening">
-    <BookPortal leaving={false} status="" intro={false} onBack={() => location.reload()} error={"Os perfis não abriram. " + notice}/>
+    <BookPortal leaving={false} status="" intro={false} onBack={() => location.reload()} error={t("Os perfis não abriram. {0}", notice)}/>
   </div> : null;
   if (welcome) return <Welcome onSkip={() => setWelcome(false)} onConnect={async () => {
     try {
@@ -594,8 +595,8 @@ function Root() {
   return <>
     <ProfilesPage/>
     {notice && <div className="app-error-toast">
-      <div role="alert"><strong>Perfis</strong><p>{notice}</p></div>
-      <button type="button" aria-label="Fechar aviso" onClick={() => setNotice("")}>×</button>
+      <div role="alert"><strong>{t("Perfis")}</strong><p>{tm(notice)}</p></div>
+      <button type="button" aria-label={t("Fechar aviso")} onClick={() => setNotice("")}>×</button>
     </div>}
   </>;
 }
@@ -604,7 +605,7 @@ function Root() {
 void prepareGoogle().finally(() => createRoot(document.getElementById("root")!).render(
   <ErrorBoundary fallback={message => <div className="library-opening">
     <BookPortal leaving={false} status="" intro={false} onBack={() => location.reload()}
-      error={"O Códice encontrou um erro. " + message}/>
+      error={t("O Códice encontrou um erro. {0}", message)}/>
   </div>}>
     <Root />
   </ErrorBoundary>,

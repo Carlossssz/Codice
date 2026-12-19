@@ -1,5 +1,6 @@
 import { profileStorage } from '../library/profileStorage'
 import { useEffect, useState } from 'react'
+import { t } from "../i18n/index.ts";
 
 /** The attention reminder (Configurações › Leitura › Lembrete de atenção):
  * after this long on the same page, the page blinks with a vignette and
@@ -18,7 +19,7 @@ export const nudgeDefaults: FocusNudge = { on: false, seconds: 120, color: 'auto
 /** The time, chosen on wheels of minutes and seconds: 5 s to 59 min 59 s. */
 export const NUDGE_MIN = 5, NUDGE_MAX = 59 * 60 + 59
 /** The colors offered, before "Outra cor". */
-export const nudgeColors = [
+export const nudgeColors = [ // i18n-keys: names shown through t()
   { color: '#f1c783', name: 'Dourado' }, { color: '#9bdcaa', name: 'Verde' }, { color: '#70c7f2', name: 'Azul' },
   { color: '#f2a0b8', name: 'Rosa' }, { color: '#b79cf2', name: 'Lilás' }, { color: '#f5f1e8', name: 'Branco' },
 ]
@@ -75,5 +76,5 @@ export const nudgeColor = (nudge: FocusNudge, paper: string) => nudge.color === 
 export function nudgeTime(seconds: number) {
   const m = Math.floor(seconds / 60), s = seconds % 60
   if (!m) return `${s} s`
-  return s ? `${m} min ${s} s` : `${m} min`
+  return s ? t("{0} min {1} s", m, s) : `${m} min`
 }

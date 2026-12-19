@@ -2,6 +2,7 @@
 import { profileStorage } from './profileStorage.ts'
 import { useEffect, useState } from 'react'
 import type { BookSession } from './readingStats'
+import { t } from "../i18n/index.ts";
 
 /** Minutes a day, until another goal is chosen in Tempo de
  * leitura. */
@@ -202,11 +203,11 @@ export const weekday = (day: number) => weekdays[new Date(day).getDay()]
 
 /** "Sem sequência", "1 dia seguido", "5 dias seguidos". */
 export function streakText(days: number) {
-  if (days === 0) return 'Sem sequência'
-  return days === 1 ? '1 dia seguido' : `${days} dias seguidos`
+  if (days === 0) return t("Sem sequência")
+  return days === 1 ? t("1 dia seguido") : t("{0} dias seguidos", days)
 }
 
 /** "1 dia vencido", "12 dias vencidos". */
-export const daysText = (days: number) => days === 1 ? '1 dia vencido' : `${days} dias vencidos`
+export const daysText = (days: number) => days === 1 ? t("1 dia vencido") : t("{0} dias vencidos", days)
 /** "1 semana vencida", "3 semanas vencidas". */
-export const weeksText = (weeks: number) => weeks === 1 ? '1 semana vencida' : `${weeks} semanas vencidas`
+export const weeksText = (weeks: number) => weeks === 1 ? t("1 semana vencida") : t("{0} semanas vencidas", weeks)

@@ -62,6 +62,7 @@ struct OldCategory {
     books: Vec<String>,
 }
 
+// i18n-keys: shown in the language of the app (listCategories in Categories.tsx).
 const DEFAULTS: &[&str] = &[
     "Ficção literária", "Romance", "Fantasia", "Ficção científica", "Suspense", "Policial", "Terror",
     "Ficção histórica", "Distopia", "Aventura", "Jovem adulto", "Infantil", "Contos e crônicas", "Poesia",

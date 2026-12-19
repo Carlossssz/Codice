@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { duration, loadSessions, type BookSession } from '../library/readingStats'
 import { dayOf, goalOn, goalSummary, streakText, useGoalHistory } from '../library/readingGoal'
 import type { SessionTracker } from './readingSession'
+import { t } from "../i18n/index.ts";
 
 /** "12:05", "1:02:30": the time left, counting down. */
 function clock(seconds: number) {
@@ -85,8 +86,8 @@ export function GoalCountdown({ tracker, ink, paper, timer }: {
     open.current = false
     const summary = goalSummary(all.map(session => ({ bookId: '', ...session })), history, now)
     setCheer({
-      title: 'Meta de hoje cumprida',
-      detail: [duration(goal) + ' de leitura', summary.weekDone === 7 ? 'Semana vencida!' : summary.weekDone + ' de 7 dias da semana',
+      title: t("Meta de hoje cumprida"),
+      detail: [t("{0} de leitura", duration(goal)), summary.weekDone === 7 ? t("Semana vencida!") : t("{0} de 7 dias da semana", summary.weekDone),
         summary.streak > 1 ? streakText(summary.streak) : ''].filter(Boolean).join(' · '),
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -101,7 +102,7 @@ export function GoalCountdown({ tracker, ink, paper, timer }: {
   const share = Math.min(1, read / goal)
   const r = 6, length = 2 * Math.PI * r
   return <span className="reader-goal-countdown" style={{ color: ink, backgroundColor: paper }}
-    role="timer" aria-label={`Faltam ${Math.ceil(left / 60)} min para a meta de hoje`}>
+    role="timer" aria-label={t("Faltam {0} min para a meta de hoje", Math.ceil(left / 60))}>
     <svg viewBox="0 0 16 16" aria-hidden="true">
       <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeOpacity=".25" strokeWidth="2.2"/>
       {share > 0 && <circle cx="8" cy="8" r={r} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"

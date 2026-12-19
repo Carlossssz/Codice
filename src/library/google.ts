@@ -5,6 +5,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { googleReplies } from './android'
 import { isDesktop } from '../platform'
+import { t } from "../i18n/index.ts";
 
 type Reply = { request: number; ok: boolean; account?: string | null; token?: string | null; reason?: string; message?: string }
 
@@ -25,7 +26,7 @@ export const googleAvailable = () => !!window.FolioWidget || desktopReady
 
 function ask(action: 'connect' | 'token' | 'disconnect', account?: string | null) {
   const port = window.FolioWidget
-  if (!port) return Promise.reject(new Error('A conta Google não está disponível neste aparelho.'))
+  if (!port) return Promise.reject(new Error(t("A conta Google não está disponível neste aparelho.")))
   const request = ++sequence
   return new Promise<Reply>((resolve, reject) => {
     const receive = (event: Event) => {
@@ -33,7 +34,7 @@ function ask(action: 'connect' | 'token' | 'disconnect', account?: string | null
       if (reply.request !== request) return
       googleReplies.removeEventListener('reply', receive)
       if (reply.ok) resolve(reply)
-      else reject(reply.reason === 'cancelled' ? new GoogleCancelled(reply.message) : new Error(reply.message || 'Falha ao entrar com o Google.'))
+      else reject(reply.reason === 'cancelled' ? new GoogleCancelled(reply.message) : new Error(reply.message || t("Falha ao entrar com o Google.")))
     }
     googleReplies.addEventListener('reply', receive)
     port.postMessage(JSON.stringify({ kind: 'google', action, request, account: account ?? undefined }))
@@ -51,7 +52,7 @@ export async function connectGoogle(current?: string | null) {
     return reply.account
   }
   const reply = await ask('connect', current)
-  if (!reply.account || !reply.token) throw new Error('O Google não enviou acesso ao Drive.')
+  if (!reply.account || !reply.token) throw new Error(t("O Google não enviou acesso ao Drive."))
   cached = { account: reply.account, token: reply.token, until: Date.now() + 30 * 60_000 }
   return reply.account
 }
@@ -61,7 +62,7 @@ export async function googleToken(account: string, fresh = false) {
   let token: string | null | undefined
   if (!window.FolioWidget && desktopReady) token = await invoke<string>('google_desktop_token', { account }).catch(cause => { throw desktopError(cause) })
   else token = (await ask('token', account)).token
-  if (!token) throw new Error('O Google não enviou acesso ao Drive.')
+  if (!token) throw new Error(t("O Google não enviou acesso ao Drive."))
   cached = { account, token, until: Date.now() + 30 * 60_000 }
   return token
 }

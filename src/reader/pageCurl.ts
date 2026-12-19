@@ -1,3 +1,4 @@
+import { t } from "../i18n/index.ts";
 // A page turn drawn as a sheet that lifts off the spine and rolls over it,
 // in the manner of the Google Play Books 3D turn (docs/ANIMACAO-VIRADA.md):
 // the sheet is a 2D profile seen from above, stretched along the page height,
@@ -215,7 +216,7 @@ export class CurlRenderer {
 
   constructor(readonly canvas: HTMLCanvasElement) {
     const gl = canvas.getContext('webgl', { alpha: false, antialias: true, preserveDrawingBuffer: false })
-    if (!gl) throw new Error('WebGL indisponível')
+    if (!gl) throw new Error(t("WebGL indisponível"))
     this.gl = gl
     this.sheet = compile(gl, sheetVertex, sheetFragment)
     this.base = compile(gl, baseVertex, baseFragment)

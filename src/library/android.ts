@@ -4,6 +4,7 @@ import { isDesktop } from '../platform'
 import { receiveUpdate } from './updates'
 import { loadSessions } from './readingStats'
 import { goalHistory, widgetData } from './readingGoal'
+import { t } from "../i18n/index.ts";
 
 interface WidgetPort {
   postMessage(message: string): void
@@ -178,16 +179,16 @@ export function shareBooks(books: { id: string; title: string }[]): Promise<stri
 
 function bookFileMessage(body: Record<string, unknown>): Promise<string> {
   const port = window.FolioWidget
-  if (!port) return Promise.reject(new Error('Só no aplicativo Android.'))
+  if (!port) return Promise.reject(new Error(t("Só no aplicativo Android.")))
   const request = ++bookFileRequest
   return new Promise((resolve, reject) => {
     const listener = (event: Event) => {
       const reply = (event as CustomEvent).detail
       if (reply.request !== request) return
       bookFileReplies.removeEventListener('reply', listener)
-      if (reply.state === 'saved') resolve('Livro salvo em ' + (reply.where || 'Download') + '.')
+      if (reply.state === 'saved') resolve(t("Livro salvo em {0}.", (reply.where || t("Download"))))
       else if (reply.state === 'shared') resolve('')
-      else reject(new Error(String(reply.message || 'Não foi possível usar o arquivo do livro.')))
+      else reject(new Error(String(reply.message || t("Não foi possível usar o arquivo do livro."))))
     }
     bookFileReplies.addEventListener('reply', listener)
     port.postMessage(JSON.stringify({ kind: 'book-file', request, ...body }))

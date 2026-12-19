@@ -2,15 +2,16 @@ import { useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
 import { checkForUpdate, dismissUpdate, installUpdate, noteLines, notesSince, updatesAvailable, useAppUpdate, type UpdateState } from "./updates";
+import { t, tm } from "../i18n/index.ts";
 
 function sizeLabel(bytes: number) {
-  return bytes > 0 ? ` · ${(bytes / 1024 / 1024).toFixed(1).replace(".", ",")} MB` : "";
+  return bytes > 0 ? t(" · {0} MB", (bytes / 1024 / 1024).toFixed(1).replace(".", ",")) : "";
 }
 
 function Notes({ notes: all, current }: { notes: string; current?: string }) {
   const { notes, versions } = notesSince(all, current);
   const lines = noteLines(notes);
-  if (!lines.length) return <p className="update-empty">Correções e melhorias.</p>;
+  if (!lines.length) return <p className="update-empty">{t("Correções e melhorias.")}</p>;
   const blocks: ReactNode[] = [];
   let items: string[] = [];
   const flush = () => {
@@ -27,9 +28,9 @@ function Notes({ notes: all, current }: { notes: string; current?: string }) {
 }
 
 function progressOf(update: UpdateState) {
-  if (update.state === "downloading") return `Baixando… ${update.progress}%`;
-  if (update.state === "installing") return "Instalando…";
-  if (update.state === "permission") return "Permita a instalação nas configurações do Android e volte ao app.";
+  if (update.state === "downloading") return t("Baixando… {0}%", update.progress);
+  if (update.state === "installing") return t("Instalando…");
+  if (update.state === "permission") return t("Permita a instalação nas configurações do Android e volte ao app.");
   return "";
 }
 
@@ -40,14 +41,14 @@ export function UpdateDialog() {
   if (!showing || !offered) return null;
   const busy = update.state === "downloading" || update.state === "installing" || update.state === "permission";
   const progress = progressOf(update);
-  return <dialog className="book-sheet update-dialog" aria-label={"Nova versão " + offered.version}
+  return <dialog className="book-sheet update-dialog" aria-label={t("Nova versão {0}", offered.version)}
     ref={el => { if (el && !el.open) el.showModal(); }}
     onCancel={e => { e.preventDefault(); if (!busy) dismissUpdate(); }}>
     <div className="sheet-content">
       <header className="sheet-header">
         <div>
-          <h2>Nova versão {offered.version}</h2>
-          <p>{update.current ? `Você está na ${update.current}` : "Uma atualização está disponível"}{sizeLabel(offered.size)}</p>
+          <h2>{t("Nova versão {0}", offered.version)}</h2>
+          <p>{update.current ? t("Você está na {0}", update.current) : t("Uma atualização está disponível")}{sizeLabel(offered.size)}</p>
         </div>
       </header>
       <Notes notes={offered.notes} current={update.current}/>
@@ -55,10 +56,10 @@ export function UpdateDialog() {
         <span>{progress}</span>
         {update.state === "downloading" && <i style={{ width: update.progress + "%" }}/>}
       </div>}
-      {update.state === "error" && <p role="alert">{update.message}</p>}
+      {update.state === "error" && <p role="alert">{tm(update.message)}</p>}
       <footer>
-        <button disabled={busy} onClick={dismissUpdate}>Depois</button>
-        <button className="primary" disabled={busy} onClick={installUpdate}>{update.state === "error" ? "Tentar de novo" : "Atualizar"}</button>
+        <button disabled={busy} onClick={dismissUpdate}>{t("Depois")}</button>
+        <button className="primary" disabled={busy} onClick={installUpdate}>{update.state === "error" ? t("Tentar de novo") : t("Atualizar")}</button>
       </footer>
     </div>
   </dialog>;
@@ -76,15 +77,15 @@ export function useInstalledVersion() {
 
 export function updateSummary(update: UpdateState) {
   switch (update.state) {
-    case "checking": return "Verificando…";
-    case "current": return "Você tem a versão mais recente";
-    case "offline": return "Sem conexão para verificar";
-    case "available": return `Versão ${update.version} disponível`;
-    case "downloading": return `Baixando… ${update.progress}%`;
-    case "installing": return "Instalando…";
-    case "permission": return "Aguardando permissão para instalar";
+    case "checking": return t("Verificando…");
+    case "current": return t("Você tem a versão mais recente");
+    case "offline": return t("Sem conexão para verificar");
+    case "available": return t("Versão {0} disponível", update.version);
+    case "downloading": return t("Baixando… {0}%", update.progress);
+    case "installing": return t("Instalando…");
+    case "permission": return t("Aguardando permissão para instalar");
     case "error": return update.message;
-    default: return "Verificar atualizações";
+    default: return t("Verificar atualizações");
   }
 }
 

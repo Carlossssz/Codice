@@ -4,6 +4,7 @@
 // ReadEra does. Positions are XPointers into that document.
 import { invoke } from '@tauri-apps/api/core'
 import type { Preferences } from './engine'
+import { t } from "../i18n/index.ts";
 
 export type Layout = {
   width: number; height: number; fontSize: number; interline: number; family: string
@@ -135,7 +136,7 @@ async function fragmentPages(bookId: string, from: number, limit: number) {
  * gets one chapter per file. */
 export async function withSections(bookId: string, outline: Chapter[]): Promise<Chapter[]> {
   const chapters = (found: { page: number; xpath: string }[], level: number) =>
-    found.map((item, i) => ({ title: `Capítulo ${i + 1}`, level, page: item.page, xpath: item.xpath, generated: true }))
+    found.map((item, i) => ({ title: t("Capítulo {0}", i + 1), level, page: item.page, xpath: item.xpath, generated: true }))
   if (!outline.length) return chapters(await fragmentPages(bookId, 1, Infinity), 0)
   const boundaries = [...new Set(outline.map(item => fragmentOf(item.xpath)).filter(Number.isFinite))].sort((a, b) => a - b)
   const result: Chapter[] = []

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { t } from "../i18n/index.ts";
 
 const trigger = 72;
 const most = 120;
@@ -74,7 +75,7 @@ export function PullToRefresh({ onRefresh }: { onRefresh: () => Promise<void> })
   const shown = syncing ? Math.max(pull, trigger) : pull;
   const ready = shown >= trigger;
   if (shown <= 0) return null;
-  return <div className="pull-refresh" role={syncing ? "status" : undefined} aria-label={syncing ? "Sincronizando com o Google Drive" : undefined}
+  return <div className="pull-refresh" role={syncing ? "status" : undefined} aria-label={syncing ? t("Sincronizando com o Google Drive") : undefined}
     data-dragging={dragging || undefined} data-syncing={syncing || undefined}
     style={{ transform: `translate(-50%, ${shown - 46}px)`, opacity: Math.min(1, shown / (trigger * .7)) }}>
     <svg viewBox="0 0 24 24" aria-hidden="true" style={syncing ? undefined : { transform: `rotate(${shown * 3.2}deg)` }}>

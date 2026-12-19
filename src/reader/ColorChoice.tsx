@@ -1,5 +1,6 @@
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { t } from "../i18n/index.ts";
 
 // The same color dialog as the widget editor's "Cor da lombada"
 // (ColorPicker.kt): a square of saturation (across) and brightness (down)
@@ -30,7 +31,7 @@ function toHex({ hue, saturation, value }: Hsv) {
 
 const pure = (hue: number) => toHex({ hue, saturation: 1, value: 1 })
 
-export function ColorChoice({ label, value, onChange, trigger, buttonText = 'Escolher cor', disabled, onOpen, onClose }: {
+export function ColorChoice({ label, value, onChange, trigger, buttonText = t("Escolher cor"), disabled, onOpen, onClose }: {
   label: string; value: string; onChange: (color: string) => void; trigger?: ReactNode; disabled?: boolean
   buttonText?: string
   onOpen?: () => void; onClose?: () => void
@@ -80,16 +81,16 @@ export function ColorChoice({ label, value, onChange, trigger, buttonText = 'Esc
     {createPortal(<dialog className="color-dialog" aria-label={label} ref={dialog} onClose={onClose}
       onClick={e => { if (e.target === e.currentTarget) close() }}>
       <h2>{label}</h2>
-      <div className="color-square" role="slider" aria-label="Saturação e brilho" aria-valuetext={hex.toUpperCase()}
+      <div className="color-square" role="slider" aria-label={t("Saturação e brilho")} aria-valuetext={hex.toUpperCase()}
         style={{ backgroundColor: pure(color.hue) }} {...handlers('square')}>
         <span className="color-ring" style={{ left: color.saturation * 100 + '%', top: (1 - color.value) * 100 + '%', backgroundColor: hex }}/>
       </div>
-      <div className="color-hue" role="slider" aria-label="Matiz" aria-valuemin={0} aria-valuemax={360} aria-valuenow={Math.round(color.hue)} {...handlers('bar')}>
+      <div className="color-hue" role="slider" aria-label={t("Matiz")} aria-valuemin={0} aria-valuemax={360} aria-valuenow={Math.round(color.hue)} {...handlers('bar')}>
         <span className="color-ring" style={{ left: `calc(13px + ${color.hue / 360} * (100% - 26px))`, backgroundColor: pure(color.hue) }}/>
       </div>
       <div className="color-code">
         <span className="color-swatch" style={{ backgroundColor: hex }} aria-hidden="true"/>
-        <input value={draft} aria-label="Código da cor" maxLength={7} autoComplete="off" spellCheck={false}
+        <input value={draft} aria-label={t("Código da cor")} maxLength={7} autoComplete="off" spellCheck={false}
           onChange={e => {
             const typed = e.target.value.toUpperCase()
             setDraft(typed)
@@ -98,8 +99,8 @@ export function ColorChoice({ label, value, onChange, trigger, buttonText = 'Esc
           }}/>
       </div>
       <div className="color-actions">
-        <button type="button" onClick={close}>Cancelar</button>
-        <button type="button" className="color-use" onClick={() => { onChange(hex); close() }}>Usar</button>
+        <button type="button" onClick={close}>{t("Cancelar")}</button>
+        <button type="button" className="color-use" onClick={() => { onChange(hex); close() }}>{t("Usar")}</button>
       </div>
     </dialog>, document.body)}
   </>

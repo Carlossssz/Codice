@@ -5,6 +5,7 @@ import { type Preferences } from './engine'
 import { Choice } from '../Choice'
 import { ColorChoice } from './ColorChoice'
 import { builtinFonts, importFont, pickFontFile, userPrefix, useUserFonts } from './fonts'
+import { t, tm, locale } from "../i18n/index.ts";
 
 /** Windows: the book's Aparência as a text editor's toolbar on top of the
  * page, shown with the reader's bars (pedido do Carlos). Colors and the font
@@ -33,25 +34,25 @@ export function Ribbon({ value, onChange, onCreatePreset, fixed }: {
     const [min, max, by] = limits[key]
     const step = (direction: number) => change(key, Math.min(max, Math.max(min, Number((value[key] + direction * by).toFixed(1)))))
     return <span className="ribbon-number" role="group" aria-label={label} title={label}>
-      <button type="button" aria-label={'Diminuir ' + label.toLocaleLowerCase('pt')} disabled={disabled || value[key] <= min} onClick={() => step(-1)}>−</button>
+      <button type="button" aria-label={t("Diminuir {0}", label.toLocaleLowerCase('pt'))} disabled={disabled || value[key] <= min} onClick={() => step(-1)}>−</button>
       <output>{format(value[key])}</output>
-      <button type="button" aria-label={'Aumentar ' + label.toLocaleLowerCase('pt')} disabled={disabled || value[key] >= max} onClick={() => step(1)}>+</button>
+      <button type="button" aria-label={t("Aumentar {0}", label.toLocaleLowerCase('pt'))} disabled={disabled || value[key] >= max} onClick={() => step(1)}>+</button>
     </span>
   }
   const alignment = alignments.find(([align]) => align === value.alignment) ?? alignments[0]
 
-  return <div className="ribbon" role="toolbar" aria-label="Aparência" data-tauri-drag-region>
+  return <div className="ribbon" role="toolbar" aria-label={t("Aparência")} data-tauri-drag-region>
     <div className="ribbon-tools" data-tauri-drag-region>
-      <span className="ribbon-list ribbon-colors" title="Cores">
-        <Choice label="Cores" dialogClassName="reader-colors" header={<div className="preset-colors">
-            <ColorChoice label="Página" buttonText="Página" value={value.paper} onChange={paper => change('paper', paper)}/>
-            <ColorChoice label="Texto" buttonText="Texto" value={value.ink} onChange={ink => change('ink', ink)}/>
+      <span className="ribbon-list ribbon-colors" title={t("Cores")}>
+        <Choice label={t("Cores")} dialogClassName="reader-colors" header={<div className="preset-colors">
+            <ColorChoice label={t("Página")} buttonText={t("Página")} value={value.paper} onChange={paper => change('paper', paper)}/>
+            <ColorChoice label={t("Texto")} buttonText={t("Texto")} value={value.ink} onChange={ink => change('ink', ink)}/>
           </div>} value={value.colorPresets.find(item => item.ink === value.ink && item.paper === value.paper)?.name ?? ''}
-          placeholder="Personalizada" options={value.colorPresets.map(item => ({
+          placeholder={t("Personalizada")} options={value.colorPresets.map(item => ({
             value: item.name, label: item.name,
             icon: <span className="reader-preset-swatch" style={{ color: item.ink, backgroundColor: item.paper }} aria-hidden="true">Aa</span>,
           }))}
-          action={onCreatePreset && { label: 'Criar predefinição', run: onCreatePreset }}
+          action={onCreatePreset && { label: t("Criar predefinição"), run: onCreatePreset }}
           onChange={name => {
             const preset = value.colorPresets.find(item => item.name === name)
             if (preset) onChange({ ...value, ink: preset.ink, paper: preset.paper })
@@ -59,59 +60,59 @@ export function Ribbon({ value, onChange, onCreatePreset, fixed }: {
       </span>
       {!fixed && <>
         <i className="ribbon-divider" aria-hidden="true"/>
-        <Menu label="Fonte" className="ribbon-font" trigger={<span className="ribbon-font-name">
-          {fonts.find(font => font.value === value.family)?.label ?? 'Fonte'}</span>}>
+        <Menu label={t("Fonte")} className="ribbon-font" trigger={<span className="ribbon-font-name">
+          {fonts.find(font => font.value === value.family)?.label ?? t("Fonte")}</span>}>
           {close => <>
             {fonts.map(font => <Item key={font.value} on={value.family === font.value} onClick={() => { change('family', font.value); close() }}>{font.label}</Item>)}
             <hr/>
-            <Item onClick={() => { close(); void addFont() }}>Importar fonte…</Item>
+            <Item onClick={() => { close(); void addFont() }}>{t("Importar fonte…")}</Item>
           </>}
         </Menu>
-        {number('size', 'Tamanho da fonte')}
+        {number('size', t("Tamanho da fonte"))}
         <i className="ribbon-divider" aria-hidden="true"/>
-        <Menu label="Alinhamento" trigger={icon(alignment[2])}>
+        <Menu label={t("Alinhamento")} trigger={icon(alignment[2])}>
           {() => <>
-            <div className="ribbon-menu-icons" role="radiogroup" aria-label="Alinhamento">
+            <div className="ribbon-menu-icons" role="radiogroup" aria-label={t("Alinhamento")}>
               {alignments.map(([align, label, path]) => <button key={align} type="button" role="radio" aria-checked={value.alignment === align}
                 aria-label={label} title={label} onClick={() => change('alignment', align)}>{icon(path)}</button>)}
             </div>
             {(value.alignment === 'justify' || value.alignment === 'original') && <>
               <hr/>
-              <Item on={value.hyphenation} onClick={() => change('hyphenation', !value.hyphenation)}>Quebrar palavras no fim da linha</Item>
+              <Item on={value.hyphenation} onClick={() => change('hyphenation', !value.hyphenation)}>{t("Quebrar palavras no fim da linha")}</Item>
             </>}
           </>}
         </Menu>
-        <Menu label="Altura da linha" trigger={icon(paths.leading)}>
+        <Menu label={t("Altura da linha")} trigger={icon(paths.leading)}>
           {close => <>
             {leadings.map(leading => <Item key={leading} on={Math.abs(value.leading - leading) < 0.05}
               onClick={() => { change('leading', leading); close() }}>{format(leading)}</Item>)}
             <hr/>
-            <div className="ribbon-menu-row">Personalizada {number('leading', 'Altura da linha')}</div>
+            <div className="ribbon-menu-row">{t("Personalizada")} {number('leading', t("Altura da linha"))}</div>
           </>}
         </Menu>
-        <Menu label="Margens" trigger={icon(paths.margins)}>
+        <Menu label={t("Margens")} trigger={icon(paths.margins)}>
           {close => <>
-            <Item on={value.margins} onClick={() => change('margins', !value.margins)}>Margens laterais</Item>
+            <Item on={value.margins} onClick={() => change('margins', !value.margins)}>{t("Margens laterais")}</Item>
             <hr/>
             {margins.map(margin => <Item key={margin} on={value.margins && value.horizontalMargin === margin} disabled={!value.margins}
               onClick={() => { change('horizontalMargin', margin); close() }}>{margin} px</Item>)}
             <hr/>
-            <div className="ribbon-menu-row" aria-disabled={!value.margins}>Personalizada {number('horizontalMargin', 'Margem horizontal', !value.margins)}</div>
+            <div className="ribbon-menu-row" aria-disabled={!value.margins}>{t("Personalizada")} {number('horizontalMargin', t("Margem horizontal"), !value.margins)}</div>
           </>}
         </Menu>
       </>}
       <i className="ribbon-divider" aria-hidden="true"/>
-      <Menu label="Página" trigger={icon(value.spread === 'always' ? paths.twoPages : paths.onePage)}>
+      <Menu label={t("Página")} trigger={icon(value.spread === 'always' ? paths.twoPages : paths.onePage)}>
         {close => <>
-          <Item on={value.spread === 'none'} onClick={() => { change('spread', 'none'); close() }}>Uma página</Item>
-          <Item on={value.spread === 'always'} onClick={() => { change('spread', 'always'); close() }}>Duas páginas</Item>
+          <Item on={value.spread === 'none'} onClick={() => { change('spread', 'none'); close() }}>{t("Uma página")}</Item>
+          <Item on={value.spread === 'always'} onClick={() => { change('spread', 'always'); close() }}>{t("Duas páginas")}</Item>
           <hr/>
-          <Item on={!value.scroll} onClick={() => { change('scroll', false); close() }}>Virar para o lado</Item>
-          <Item on={value.scroll} onClick={() => { change('scroll', true); close() }}>Rolar para baixo</Item>
+          <Item on={!value.scroll} onClick={() => { change('scroll', false); close() }}>{t("Virar para o lado")}</Item>
+          <Item on={value.scroll} onClick={() => { change('scroll', true); close() }}>{t("Rolar para baixo")}</Item>
         </>}
       </Menu>
     </div>
-    {fontError && <p className="ribbon-error" role="alert">{fontError}</p>}
+    {fontError && <p className="ribbon-error" role="alert">{tm(fontError)}</p>}
     <WindowButtons/>
   </div>
 }
@@ -131,10 +132,10 @@ export function WindowButtons() {
   if (!isTauri()) return null
   const window = getCurrentWindow()
   return <div className="ribbon-window">
-    <button type="button" aria-label="Minimizar" title="Minimizar" onClick={() => void window.minimize()}>{icon('M5 12h14')}</button>
-    <button type="button" aria-label={maximized ? 'Restaurar' : 'Maximizar'} title={maximized ? 'Restaurar' : 'Maximizar'}
-      onClick={() => void window.toggleMaximize()}>{icon(maximized ? 'M8 8h11v11H8ZM5 16V5h11' : 'M5 5h14v14H5Z')}</button>
-    <button type="button" className="ribbon-close" aria-label="Fechar" title="Fechar" onClick={() => void window.close()}>{icon('m6 6 12 12M18 6 6 18')}</button>
+    <button type="button" aria-label={t("Minimizar")} title={t("Minimizar")} onClick={() => void window.minimize()}>{icon("M5 12h14")}</button>
+    <button type="button" aria-label={maximized ? t("Restaurar") : t("Maximizar")} title={maximized ? t("Restaurar") : t("Maximizar")}
+      onClick={() => void window.toggleMaximize()}>{icon(maximized ? "M8 8h11v11H8ZM5 16V5h11" : "M5 5h14v14H5Z")}</button>
+    <button type="button" className="ribbon-close" aria-label={t("Fechar")} title={t("Fechar")} onClick={() => void window.close()}>{icon("m6 6 12 12M18 6 6 18")}</button>
   </div>
 }
 
@@ -169,7 +170,7 @@ function Menu({ label, trigger, className, children }: {
         const rect = button.current!.getBoundingClientRect()
         setAt({ left: rect.left, top: rect.bottom + 4 })
       }}>
-      {trigger}{icon('m7 10 5 5 5-5')}
+      {trigger}{icon("m7 10 5 5 5-5")}
     </button>
     {at && <div ref={menu} className="ribbon-menu" role="menu" aria-label={label} style={at}>{children(() => setAt(null))}</div>}
   </span>
@@ -186,7 +187,7 @@ type Numeric = 'size' | 'leading' | 'horizontalMargin'
 const limits = { size: [12, 40, 1], leading: [1, 2.5, 0.1], horizontalMargin: [0, 64, 1] } as const
 const leadings = [1.2, 1.4, 1.6, 1.8, 2, 2.4]
 const margins = [0, 10, 25, 40, 64]
-const format = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })
+const format = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: 1 })
 
 const paths = {
   original: 'M6 3h9l3 3v15H6ZM9 9h6M9 12.5h6M9 16h4',
@@ -201,8 +202,8 @@ const paths = {
 }
 
 const alignments: [Preferences['alignment'], string, string][] = [
-  ['original', 'Original do livro', paths.original], ['left', 'À esquerda', paths.left], ['center', 'Centro', paths.center],
-  ['right', 'À direita', paths.right], ['justify', 'Justificado', paths.justify],
+  ['original', t("Original do livro"), paths.original], ['left', t("À esquerda"), paths.left], ['center', t("Centro"), paths.center],
+  ['right', t("À direita"), paths.right], ['justify', t("Justificado"), paths.justify],
 ]
 
 function icon(path: string) {

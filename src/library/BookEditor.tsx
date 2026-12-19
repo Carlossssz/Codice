@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { editBook, readBook, type Book } from "./catalog";
 import { readMetadata, readPdfMetadata, thumbnail } from "./metadata";
+import { t, tm } from "../i18n/index.ts";
 
 export default function BookEditor({
   book,
@@ -31,7 +32,7 @@ export default function BookEditor({
       setCover(original.cover);
       setRestored(true);
     } catch (e) {
-      setError("Não foi possível ler os dados do arquivo. " + String(e));
+      setError(t("Não foi possível ler os dados do arquivo. {0}", String(e)));
     } finally {
       setBusy(false);
     }
@@ -62,12 +63,13 @@ export default function BookEditor({
       }}
     >
       <form className="sheet-content" onSubmit={submit}>
-        <header className="sheet-header"><h2 id="book-editor-title">Editar metadados</h2></header>
+        <header className="sheet-header"><h2 id="book-editor-title">{t("Editar metadados")}</h2></header>
         <div className="editor-cover-row">
-          {cover ? <img className="edit-cover" src={cover} alt="Capa atual" /> :
+          {cover ? <img className="edit-cover" src={cover} alt={t("Capa atual")} /> :
             <span className="edit-cover" aria-hidden="true">{book.title.slice(0, 1)}</span>}
           <label className="cover-picker">
-            Alterar capa
+            
+            {t("Alterar capa")}
             <input
               type="file"
               disabled={busy}
@@ -89,7 +91,8 @@ export default function BookEditor({
           </label>
         </div>
         <label>
-          Título
+          
+          {t("Título")}
           <input
             required
             value={title}
@@ -97,7 +100,8 @@ export default function BookEditor({
           />
         </label>
         <label>
-          Autor
+          
+          {t("Autor")}
           <input value={author} onChange={(e) => setAuthor(e.target.value)} />
         </label>
         {(book.publisher || book.language) && (
@@ -107,21 +111,24 @@ export default function BookEditor({
         )}
         {book.description && (
           <details>
-            <summary>Descrição</summary>
+            <summary>{t("Descrição")}</summary>
             <p>{book.description}</p>
           </details>
         )}
         {book.downloaded && <button type="button" className="editor-restore" disabled={busy} onClick={() => void restore()}>
-          Restaurar dados originais
+          
+          {t("Restaurar dados originais")}
         </button>}
-        {restored && <p className="editor-restored" role="status">Título, autor e capa voltaram aos do arquivo {book.format === "pdf" ? "PDF" : "EPUB"}. Toque em Salvar para manter.</p>}
-        {error && <p role="alert">{error}</p>}
+        {restored && <p className="editor-restored" role="status">{t("Título, autor e capa voltaram aos do arquivo {0}. Toque em Salvar para manter.", book.format === "pdf" ? "PDF" : "EPUB")}</p>}
+        {error && <p role="alert">{tm(error)}</p>}
         <footer>
           <button autoFocus type="button" disabled={busy} onClick={close}>
-            Cancelar
+            
+            {t("Cancelar")}
           </button>
           <button className="primary" disabled={busy || !title.trim()}>
-            Salvar
+            
+            {t("Salvar")}
           </button>
         </footer>
       </form>

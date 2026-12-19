@@ -5,6 +5,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { googleToken } from './google'
 import type { OtherReading, RankedProfile } from './profiles'
+import { t } from "../i18n/index.ts";
 
 export type SyncReport = {
   added: number; uploaded: number; updated: number; removed: number; failed: string[]
@@ -23,7 +24,7 @@ const auth = 'auth:'
 const plain = (error: unknown) => {
   const text = error instanceof Error ? error.message : String(error)
   if (error instanceof Error && !text.startsWith(auth)) return error
-  return new Error(text.startsWith(auth) ? 'Falha no acesso ao Google Drive:' + text.slice(auth.length) : text)
+  return new Error(text.startsWith(auth) ? t("Falha no acesso ao Google Drive:{0}", text.slice(auth.length)) : text)
 }
 
 /** Runs a Drive command with a token, and once more with a new one if Google

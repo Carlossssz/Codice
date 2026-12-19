@@ -7,7 +7,7 @@
     ],
     "windows": {
       "nsis": {
-        "languages": ["PortugueseBR"],
+        "languages": ["PortugueseBR", "English", "Spanish"],
         "installMode": "currentUser"
       }
     }

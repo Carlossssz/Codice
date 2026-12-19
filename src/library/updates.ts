@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { isDesktop } from '../platform'
+import { t } from "../i18n/index.ts";
 
 /** Updates without the Play Store (Android only): the native side looks for a
  * newer release of the project on GitHub (codice.apk and notes.md), downloads it and hands it to
@@ -41,7 +42,7 @@ export function receiveUpdate(reply: Record<string, unknown>) {
       publish({ state: 'downloading', current, progress: Number(reply.progress) || 0, ...offered })
       return
     case 'error':
-      publish({ state: 'error', current, message: String(reply.message ?? 'Falha ao atualizar.'), ...offered })
+      publish({ state: 'error', current, message: String(reply.message ?? t("Falha ao atualizar.")), ...offered })
       return
     case 'current': case 'offline': case 'permission': case 'installing':
       if (reply.state === 'current') offered = null
@@ -138,6 +139,6 @@ export function notesSince(notes: string, current?: string) {
   if (shown.length === 1) return { notes: shown[0].lines.join('\n'), versions: [] as string[] }
   return {
     notes: shown.map(section => `## Versão ${section.version}\n${section.lines.join('\n')}`).join('\n'),
-    versions: shown.map(section => 'Versão ' + section.version),
+    versions: shown.map(section => t("Versão {0}", section.version)),
   }
 }

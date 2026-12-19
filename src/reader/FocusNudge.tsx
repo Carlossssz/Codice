@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import { nudgeColor, useFocusNudge } from './nudgePrefs'
+import { t } from "../i18n/index.ts";
 
 /** Little stars around the edges: [left %, top %, size px, delay s]. */
 const stars: [number, number, number, number][] = [
@@ -68,7 +69,7 @@ export function FocusNudgeLayer({ page, reading, paper, onShowing }: {
   // Ended on the click, the last event of the touch: ended sooner, the page
   // below would get the rest of it as a tap.
   const swallow = (event: SyntheticEvent) => { event.preventDefault(); event.stopPropagation() }
-  return <div className="focus-nudge" role="alert" aria-label="Ainda está lendo? Toque para continuar"
+  return <div className="focus-nudge" role="alert" aria-label={t("Ainda está lendo? Toque para continuar")}
     onPointerDown={swallow} onPointerMove={swallow} onContextMenu={swallow}
     onPointerUp={swallow} onClick={event => { swallow(event); setRestart(n => n + 1) }}>
     <NudgeGlow color={nudgeColor(nudge, paper)}/>

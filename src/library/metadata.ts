@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "../i18n/index.ts";
 
 export interface Metadata {
   title: string;
@@ -13,17 +14,17 @@ export interface Metadata {
 function parseXml(source: string) {
   const doc = new DOMParser().parseFromString(source, "application/xml");
   if (doc.getElementsByTagName("parsererror").length)
-    throw new Error("XML inválido no EPUB.");
+    throw new Error(t("XML inválido no EPUB."));
   return doc;
 }
 
 export async function thumbnail(file: Blob): Promise<string> {
   if (file.size > 12 * 1024 * 1024)
-    throw new Error("A imagem de capa excede 12 MB.");
+    throw new Error(t("A imagem de capa excede 12 MB."));
   if (
     !["image/png", "image/jpeg", "image/webp", "image/gif"].includes(file.type)
   ) {
-    throw new Error("Escolha uma capa PNG, JPEG, WebP ou GIF.");
+    throw new Error(t("Escolha uma capa PNG, JPEG, WebP ou GIF."));
   }
   const url = URL.createObjectURL(file);
   try {
@@ -39,7 +40,7 @@ export async function thumbnail(file: Blob): Promise<string> {
     canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("Falha ao preparar a capa.");
+    if (!context) throw new Error(t("Falha ao preparar a capa."));
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(image, 0, 0, canvas.width, canvas.height);
@@ -91,14 +92,14 @@ export async function readMetadata(
   const zip = await JSZip.loadAsync(bytes);
   async function xml(path: string) {
     const entry = zip.file(path);
-    if (!entry) throw new Error("Arquivo ausente no EPUB: " + path);
+    if (!entry) throw new Error(t("Arquivo ausente no EPUB: {0}", path));
     return parseXml(await entry.async("string"));
   }
   const container = await xml("META-INF/container.xml");
   const path = container
     .getElementsByTagNameNS("*", "rootfile")[0]
     ?.getAttribute("full-path");
-  if (!path) throw new Error("O EPUB não indica o documento de conteúdo.");
+  if (!path) throw new Error(t("O EPUB não indica o documento de conteúdo."));
   const opf = await xml(path);
   const dc = (key: string) =>
     Array.from(

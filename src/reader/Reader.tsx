@@ -29,6 +29,7 @@ import { GoalCountdown, useGoalTimerChoice } from './GoalCountdown'
 import { FocusNudgeLayer } from './FocusNudge'
 import { ScrollPages, type ScrollControl } from './ScrollPages'
 import { isDesktop } from '../platform'
+import { t, tm } from "../i18n/index.ts";
 import './reader.css'
 
 export type ReaderProps = {
@@ -214,7 +215,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
     if (appearanceSettingsOpen) return
     let active = true
     loadPreferences().then(value => { if (active) setPrefs(value) })
-      .catch(cause => { if (active) setError('Falha ao carregar a aparência. ' + String(cause)) })
+      .catch(cause => { if (active) setError(t("Falha ao carregar a aparência. {0}", String(cause))) })
       .finally(() => { if (active) setPrefsReady(true) })
     return () => { active = false }
   }, [appearanceSettingsOpen])
@@ -281,7 +282,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
           const [found] = await era.pagesOf(bookId, [saved.xPath])
           target = found >= 0 ? found : pageOfRatio(saved.ratio, pages)
           if (found >= 0) kept = saved.xPath
-          else setNotice('A posição salva foi recuperada pela proporção do livro.')
+          else setNotice(t("A posição salva foi recuperada pela proporção do livro."))
         } else if (saved.legacy) {
           target = pageOfRatio(await era.legacyRatio(bookId, saved.legacy).catch(() => 0), pages)
         }
@@ -300,7 +301,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
         setReturnTo(null)
         setPage(shown)
       } catch (cause) {
-        if (isCurrent()) setError('Falha ao abrir o livro. ' + String(cause))
+        if (isCurrent()) setError(t("Falha ao abrir o livro. {0}", String(cause)))
       } finally {
         if (isCurrent()) setLayoutPending(false)
       }
@@ -317,7 +318,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       paint(canvas.current, bitmap)
       painted.current = { session, page }
       setReady(true)
-    }, cause => { if (active) setError('Falha ao desenhar a página. ' + String(cause)) })
+    }, cause => { if (active) setError(t("Falha ao desenhar a página. {0}", String(cause))) })
     // A quick change of size or font can open the next layout before this
     // reply; the XPointer would then come from another layout and pull the
     // saved position back. Only a reply for the layout on screen is kept.
@@ -474,7 +475,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   async function picture(target: number) {
     const area = curlCanvas.current?.parentElement?.getBoundingClientRect()
     const box = host.current?.getBoundingClientRect()
-    if (!session || !area || !box) throw new Error('Página indisponível')
+    if (!session || !area || !box) throw new Error(t("Página indisponível"))
     const [bitmap, found] = await Promise.all([session.cache.get(target),
       marks ? marks.rects(target, columns).catch(() => []) : Promise.resolve([])])
     const scale = devicePixelRatio
@@ -625,8 +626,8 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   function itemLabel(includePage = false) {
     // Labels name the book's own entries, as before; "Capítulo N" alone says little.
     const chapter = session?.outline.filter(item => !item.generated && item.page <= page).at(-1)
-    const suffix = includePage ? ` · Página ${page * columns + 1}` : ''
-    return Array.from(chapter?.title.trim() || title || 'Livro').slice(0, 250 - suffix.length).join('') + suffix
+    const suffix = includePage ? t(" · Página {0}", page * columns + 1) : ''
+    return Array.from(chapter?.title.trim() || title || t("Livro")).slice(0, 250 - suffix.length).join('') + suffix
   }
   async function saveQuote(color: string) {
     if (!selection || !session) return
@@ -641,7 +642,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
     if (saved) {
       current.clear()
       setSelection(null)
-      setNotice('Citação salva')
+      setNotice(t("Citação salva"))
     }
   }
   async function toggleMarker() {
@@ -650,7 +651,7 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
     const marker = currentMarker
     const saved = await changeItem(id => marker ? removeReadingItem(id, marker.id)
       : addReadingItem(id, encodePosition(position), itemLabel(true), ''))
-    if (saved) setNotice(marker ? 'Marcador removido' : 'Página marcada')
+    if (saved) setNotice(marker ? t("Marcador removido") : t("Página marcada"))
   }
   // The engine lays out right-to-left text itself; pages always advance to the right.
   const rtl = false
@@ -693,14 +694,14 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
         else if (panel) setPanel(null)
         else showControls(current => !current)
       }
-      else if (!panel && !selection && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+      else if (!panel && !selection && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
         event.preventDefault()
         void turn((event.key === 'ArrowRight') !== rtl)
       }
       // Windows: the keys of a book reader on the PC.
       else if (isDesktop && !panel && !selection && !(event.target as Element | null)?.closest?.('input,textarea,select,button,[contenteditable]')) {
-        const forward = ['PageDown', 'ArrowDown', ' '].includes(event.key) && !(event.key === ' ' && event.shiftKey)
-        const back = ['PageUp', 'ArrowUp'].includes(event.key) || (event.key === ' ' && event.shiftKey)
+        const forward = ["PageDown", "ArrowDown", ' '].includes(event.key) && !(event.key === ' ' && event.shiftKey)
+        const back = ["PageUp", "ArrowUp"].includes(event.key) || (event.key === ' ' && event.shiftKey)
         if (forward || back) {
           event.preventDefault()
           void turn(forward)
@@ -817,21 +818,21 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   useEffect(() => { if (ribbon && controls) { setIdle(false); idleWait.current() } }, [ribbon, controls])
   const changePrefs = (next: Preferences) => {
     setPrefs(next)
-    void savePreferences(next).catch(cause => setError('Falha ao salvar a aparência. ' + String(cause)))
+    void savePreferences(next).catch(cause => setError(t("Falha ao salvar a aparência. {0}", String(cause))))
   }
   return <main className={ribbon ? 'reader-shell reader-with-ribbon' : 'reader-shell'} data-idle={(ribbon && still && !bars) || undefined}>
     {ribbon && <div className="reader-ribbon" hidden={!bars}>
       {prefsReady && <Ribbon value={prefs} fixed={pdf} onCreatePreset={onCreatePreset} onChange={changePrefs}/>}
     </div>}
     <header className="reader-toolbar" hidden={!bars || panel === 'appearance'}>
-      <button aria-label="Biblioteca" disabled={seekPreview !== null} onClick={onClose}><ReaderIcon name="back"/></button><strong>{title || 'Leitor'}</strong>
-      <button aria-label="Pesquisar" aria-expanded={panel === 'search'} disabled={!session || seekPreview !== null} onClick={() => setPanel(panel === 'search' ? null : 'search')}><ReaderIcon name="search"/></button>
-      {onOpenSettings && <button aria-label="Configurações" disabled={seekPreview !== null} onClick={() => { setPanel(null); onOpenSettings() }}><ReaderIcon name="settings"/></button>}
-      {!ribbon && <button aria-label="Aparência" aria-expanded={panel === 'appearance'} disabled={!prefsReady || seekPreview !== null} onClick={() => setPanel('appearance')}><b aria-hidden="true">Aa</b></button>}
+      <button aria-label={t("Biblioteca")} disabled={seekPreview !== null} onClick={onClose}><ReaderIcon name="back"/></button><strong>{title || t("Leitor")}</strong>
+      <button aria-label={t("Pesquisar")} aria-expanded={panel === 'search'} disabled={!session || seekPreview !== null} onClick={() => setPanel(panel === 'search' ? null : 'search')}><ReaderIcon name="search"/></button>
+      {onOpenSettings && <button aria-label={t("Configurações")} disabled={seekPreview !== null} onClick={() => { setPanel(null); onOpenSettings() }}><ReaderIcon name="settings"/></button>}
+      {!ribbon && <button aria-label={t("Aparência")} aria-expanded={panel === 'appearance'} disabled={!prefsReady || seekPreview !== null} onClick={() => setPanel('appearance')}><b aria-hidden="true">Aa</b></button>}
     </header>
     {/* Floating just below Aa, with the bars (Android). */}
     {widgetsAvailable() && <button className="reader-rotate" hidden={!controls || panel === 'appearance'}
-      aria-label={landscape ? 'Voltar para a vertical' : 'Ler na horizontal'} aria-pressed={landscape}
+      aria-label={landscape ? t("Voltar para a vertical") : t("Ler na horizontal")} aria-pressed={landscape}
       disabled={seekPreview !== null} onClick={turnSideways}><ReaderIcon name="rotate"/></button>}
     {panel === 'appearance' && <dialog className="book-sheet reader-appearance" aria-labelledby="reader-appearance-title"
       ref={el => { if (el && !el.open) el.showModal() }} onCancel={() => setPanel(null)}
@@ -843,8 +844,8 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
         showControls(false)
       }}>
       <div className="sheet-content">
-        <header className="sheet-header"><h2 id="reader-appearance-title">Aparência</h2>
-          <button type="button" className="picker-close" aria-label="Fechar aparência" onClick={() => setPanel(null)}>×</button>
+        <header className="sheet-header"><h2 id="reader-appearance-title">{t("Aparência")}</h2>
+          <button type="button" className="picker-close" aria-label={t("Fechar aparência")} onClick={() => setPanel(null)}>×</button>
         </header>
         <Appearance value={prefs} fixed={pdf} onCreatePreset={onCreatePreset && (() => { setPanel(null); onCreatePreset() })} onChange={changePrefs}/>
       </div>
@@ -859,14 +860,14 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
       close={() => setPanel(null)} go={target => void goTo(Number(target))}
       openItem={item => void openItem(item)}
       remove={item => void changeItem(id => removeReadingItem(id, item.id))} saving={savingItem} error={itemsError}/>}
-    {error && <div className="reader-error" role="alert">{error}</div>}
-    {layoutPending && ready && panel !== 'appearance' && <div className="reader-opening" role="status">Ajustando as páginas…</div>}
+    {error && <div className="reader-error" role="alert">{tm(error)}</div>}
+    {layoutPending && ready && panel !== 'appearance' && <div className="reader-opening" role="status">{t("Ajustando as páginas…")}</div>}
     {!portalGone && panel !== 'appearance' && <BookPortal paper={prefsReady ? prefs.paper : undefined} ink={prefsReady ? prefs.ink : undefined} leaving={ready} intro={false} title={title}
-      status={layoutPending ? 'Preparando as páginas…' : 'Abrindo o livro…'} error={error} onBack={onClose}/>}
+      status={layoutPending ? t("Preparando as páginas…") : t("Abrindo o livro…")} error={error} onBack={onClose}/>}
     <div className="reader-reading-area" inert={!ready || layoutPending} data-jumping={jumping || undefined}>
       <div ref={surfaceRef} className="reader-page" style={paperStyle} inert={previewing} data-scroll={scrolling || undefined}>
         <div className="reader-host" ref={host}>
-          <canvas ref={canvas} className="reader-page-canvas" hidden={scrolling} aria-label={seekPosition ? `Página ${seekPosition.page} de ${seekPosition.total}` : undefined} role="img"/>
+          <canvas ref={canvas} className="reader-page-canvas" hidden={scrolling} aria-label={seekPosition ? t("Página {0} de {1}", seekPosition.page, seekPosition.total) : undefined} role="img"/>
           {!scrolling && <MarkLayer rects={[...rects, ...searchRects]}/>}
           {scrolling && session && size && <ScrollPages control={scrollControl} cache={session.cache} total={total} columns={columns}
             height={session.layout.height * size.width / session.layout.width} page={page} marks={marks} found={searchRects}
@@ -889,40 +890,41 @@ reading={ready && !layoutPending && !!session && !controls && !panel && !selecti
       {seekPosition && <GoalCountdown tracker={sessionTracker} ink={prefs.ink} paper={prefs.paper} timer={((!bars && !controls) || panel === 'appearance') && goalTimer}/>}
     </div>
     {returnTo !== null && session && returnTo < total && !scrubbing && panel === null && !selection &&
-      <div className="reader-return" data-raised={controls || undefined} role="group" aria-label="Última posição">
+      <div className="reader-return" data-raised={controls || undefined} role="group" aria-label={t("Última posição")}>
         <button disabled={busy} onClick={() => { const target = returnTo; setReturnTo(null); void goTo(target) }}>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
-          Voltar à página {returnTo * columns + 1}
+          
+          {t("Voltar à página {0}", returnTo * columns + 1)}
         </button>
-        <button onClick={() => setReturnTo(null)}>Ficar aqui</button>
+        <button onClick={() => setReturnTo(null)}>{t("Ficar aqui")}</button>
       </div>}
-    {notice && <p className="reader-notice" role="status">{notice}</p>}
+    {notice && <p className="reader-notice" role="status">{tm(notice)}</p>}
     {selection && !selectionDragging && <SelectionMenu text={selection.text} disabled={!itemsReady || savingItem} error={itemsError}
-      copy={() => { void navigator.clipboard.writeText(selection.text).then(() => setNotice('Texto copiado')).catch(cause => setError(String(cause))) }}
+      copy={() => { void navigator.clipboard.writeText(selection.text).then(() => setNotice(t("Texto copiado"))).catch(cause => setError(String(cause))) }}
       search={() => { void searchWeb(selection.text).catch(cause => setError(String(cause))) }}
       translate={() => translateSelection(selection.text)}
       mark={color => void saveQuote(color)}
       colorOpen={() => { choosingColor.current = true }}
       colorClose={() => { choosingColor.current = false }}/>}
     {translation && <TranslationCard value={translation} close={closeTranslation} retry={() => translateSelection(translation.original)}
-      copy={text => { void navigator.clipboard.writeText(text).then(() => setNotice('Tradução copiada')).catch(cause => setError(String(cause))) }}/>}
+      copy={text => { void navigator.clipboard.writeText(text).then(() => setNotice(t("Tradução copiada"))).catch(cause => setError(String(cause))) }}/>}
     <footer className="reader-footer" hidden={!bars || panel === 'appearance'}>
-      <button aria-label="Página anterior" disabled={!session || busy || seekPreview !== null || atStart} onClick={() => void turn(false)}><ReaderIcon name={rtl ? 'right' : 'left'}/></button>
+      <button aria-label={t("Página anterior")} disabled={!session || busy || seekPreview !== null || atStart} onClick={() => void turn(false)}><ReaderIcon name={rtl ? 'right' : 'left'}/></button>
       <div className="reader-page-current">
-        <button className="reader-chapters" aria-label="Conteúdo do livro" aria-expanded={panel === 'index'}
+        <button className="reader-chapters" aria-label={t("Conteúdo do livro")} aria-expanded={panel === 'index'}
           disabled={!session || scrubbing} onClick={() => setPanel('index')}><ReaderIcon name="index"/></button>
         <div className="reader-page-number">{sliderPosition
-          ? <span>Página {seekPreview ?? sliderPosition.page} / {sliderPosition.total}</span>
-          : <span>{error ? 'Leitura indisponível' : 'Abrindo o livro…'}</span>}
+          ? <span>{t("Página {0} / {1}", seekPreview ?? sliderPosition.page, sliderPosition.total)}</span>
+          : <span>{error ? t("Leitura indisponível") : t("Abrindo o livro…")}</span>}
         </div>
-        <button className="reader-pin" aria-label="Marcar página" aria-pressed={!!currentMarker}
+        <button className="reader-pin" aria-label={t("Marcar página")} aria-pressed={!!currentMarker}
           disabled={!itemsReady || !pageXPath || busy || seekPreview !== null || savingItem} onClick={() => void toggleMarker()}>
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
             <path className="reader-pin-head" d="m15 3 6 6-3 .5-3 3v4l-2 2-8-8 2-2h4l3-3L15 3Z"/><path d="m9 15-5 5"/>
           </svg>
         </button>
       </div>
-      <button aria-label="Próxima página" disabled={!session || busy || seekPreview !== null || atEnd} onClick={() => void turn(true)}><ReaderIcon name={rtl ? 'left' : 'right'}/></button>
+      <button aria-label={t("Próxima página")} disabled={!session || busy || seekPreview !== null || atEnd} onClick={() => void turn(true)}><ReaderIcon name={rtl ? 'left' : 'right'}/></button>
       {sliderPosition && <PageSlider page={seekPreview ?? sliderPosition.page} total={sliderPosition.total} unit="Página"
         chapterOnly={false} disabled={busy || jumping} onSeek={seek} onCancel={() => setSeekDraft(null)}/>}
     </footer>
