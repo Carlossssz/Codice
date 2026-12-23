@@ -11,6 +11,7 @@ import { isDesktop } from "../platform";
 import { othersReading, type OtherReading } from "./profiles";
 import { cloudAccount, fetchOthersReading } from "./cloud";
 import { ProfileAvatar } from "./ProfilePicker";
+import { BookReviews } from "./Reviews";
 import { t, tm } from "../i18n/index.ts";
 
 const statuses: { value: ReadingStatus; label: string }[] = [
@@ -150,6 +151,8 @@ export function BookPage({ book, favorite, status, progress, collections, refres
             onClick={() => onStatus(value)}>{label}</button>)}
         </div>
       </section>
+
+      <BookReviews bookId={book.id}/>
 
       {others.length > 0 && <section className="book-page-section" aria-labelledby="book-page-others">
         <h3 id="book-page-others">{t("Outros perfis")}</h3>

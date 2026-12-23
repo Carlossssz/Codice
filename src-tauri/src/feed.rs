@@ -115,8 +115,8 @@ fn weigh(library: &Library, account: &str, folder: Option<&str>, id: &str, chang
         return Ok(false);
     }
     // Another profile's data does not concern the profile in use.
-    // (The categories are every profile's: their file has no mark.)
-    if kind != "book" && kind != "categories" && file["appProperties"]["profile"].as_str().map(String::from) != library.profiles()?.drive_mark() {
+    // (The categories and the reviews are every profile's: no mark.)
+    if kind != "book" && !crate::drive::SHARED_FILES.contains(&kind) && file["appProperties"]["profile"].as_str().map(String::from) != library.profiles()?.drive_mark() {
         return Ok(false);
     }
     let hidden = match (kind, sha) {
@@ -125,7 +125,7 @@ fn weigh(library: &Library, account: &str, folder: Option<&str>, id: &str, chang
             return Ok(!linked);
         }
         ("details" | "state" | "items" | "sessions", Some(sha)) => format!("{sha}.{kind}"),
-        ("colors" | "collections" | "categories", _) => kind.to_string(),
+        ("colors" | "collections" | "categories" | "reviews", _) => kind.to_string(),
         _ => return Ok(false),
     };
     // A hidden file: unless it has the content this device wrote or read.
@@ -197,6 +197,8 @@ mod tests {
         assert!(!weigh(json!({ "fileId": "z", "removed": true })));
         // The folder "Códice" went to the trash.
         assert!(weigh(json!({ "fileId": "pasta", "file": { "trashed": true } })));
+        // The reviews are every profile's.
+        assert!(weigh(json!({ "fileId": "r", "file": { "ownedByMe": true, "md5Checksum": "1", "appProperties": { "codice": "reviews" } } })));
         // Another profile's file changed; the list of profiles changed.
         assert!(!weigh(json!({ "fileId": "f9", "file": { "ownedByMe": true, "md5Checksum": "1",
             "appProperties": { "codice": "state", "sha": sha, "profile": "0123456789ab" } } })));

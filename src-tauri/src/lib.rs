@@ -11,6 +11,7 @@ mod library;
 mod page_maps;
 mod profiles;
 mod reading_items;
+mod reviews;
 mod reading_sessions;
 pub(crate) mod startup_log;
 mod translate;
@@ -295,6 +296,9 @@ pub fn run() {
             categories::rename_category,
             categories::delete_category,
             categories::set_category_book,
+            reviews::book_reviews,
+            reviews::set_book_review,
+            reviews::remove_book_review,
             reading_items::list_reading_items,
             reading_items::add_reading_item,
             reading_items::remove_reading_item,

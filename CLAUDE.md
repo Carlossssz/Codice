@@ -69,6 +69,11 @@ Mapeamento das preferências: altura da linha ÷ 1,25 arredondada para os valore
 - Na página do livro, a seção Categorias mostra as do livro e "Escolher/Mudar categorias" abre todas como chips, com "Nova categoria".
 - Filtro próprio, separado do "Filtrar livros": "Filtrar por categoria" (ícone `tag`), ao lado dele (`categoryFilter` em `Library.tsx`, zera ao trocar de seção).
 
+## Avaliações (23/12/2026, pedido do Carlos)
+
+- Na página do livro (`Reviews.tsx`), cada perfil dá de 1 a 5 estrelas e, se quiser, um comentário (até 2.000 caracteres). **Todos os perfis veem todas**: a do perfil em uso primeiro, depois as dos outros, com a média quando há mais de uma. Tocar numa estrela já salva; o comentário abre numa janela; remover pede confirmação.
+- Ficam em `reviews.json`, ao lado de `profiles.json` (`reviews.rs`), por livro e por perfil, fora do banco do perfil. No Drive, o arquivo oculto `reviews`, sem marca de perfil, como o `categories` (`SHARED_FILES` em `drive.rs`). Junção avaliação por avaliação: vence a mais recente, e uma removida fica registrada com 0 estrelas. O que falta enviar é marcado uma a uma (`pending`), porque o aparelho pode ter perfis de contas diferentes: a avaliação de um perfil nunca vai para o Drive de outra conta. Excluir um perfil tira as avaliações dele; excluir um livro as mantém guardadas, e elas voltam se o livro voltar.
+
 ## Google Drive (dezembro de 2026)
 
 - Na pasta visível "Códice" ficam só os EPUBs. O resto vai para a pasta oculta do app no Drive (`appDataFolder`, escopo `drive.appdata`), que não aparece no Drive (decisão do Carlos, 07/12/2026). Um arquivo por tipo, para enviar só o que mudou: `<sha>.details` (título, autor, editora, idioma, descrição, capa), `<sha>.state` (status, porcentagem e posição), `<sha>.items` (citações e marcadores), `<sha>.sessions` (sessões de leitura, para as estatísticas), `colors` (tinta, papel e aparências salvas) e `collections` (as coleções e os livros de cada uma). As outras configurações ficam no aparelho.
@@ -115,6 +120,7 @@ Mapeamento das preferências: altura da linha ÷ 1,25 arredondada para os valore
 - Login do Google (`google_desktop.rs`): abre o login no navegador e recebe a resposta em `http://127.0.0.1:<porta>` (PKCE). O refresh token fica em `google-desktop.json`, cifrado para o usuário do Windows (DPAPI). Precisa de um cliente OAuth do tipo "App para computador" no mesmo projeto do Google Cloud, com id e segredo em `src-tauri/google-desktop.env` (fora do git; `build.rs`). Sem ele, a conta Google não aparece no Windows. O cliente é o "Códice Windows" do projeto `codice-517009` (criado em 17/12/2026; o app está em produção, sem lista de usuários de teste).
 - A borda da janela tem a cor das linhas do app, com ou sem foco (`black_title_bar` em `desktop.rs`, pelo DWM, que também deixa preta a barra de título se ela voltar; antes usava a cor de destaque do Windows, esverdeada; pedido do Carlos, 18/12/2026).
 - Não existem no Windows: "+10 min de tela" (tirado a pedido do Carlos, 17/12/2026; a tela segue o sistema), widgets, girar a tela, vibrar e tradução sem internet (o ML Kit é do Android; a online funciona).
+- **Rode o app no PC só por um terminal fora do Claude** (`run_in_terminal`): o que o app do Claude (MSIX) abre usa uma cópia particular de `%LOCALAPPDATA%\br.com.leitorepub.app`, misturada com a verdadeira, e o banco dela se corrompeu três vezes (23/12/2026).
 - Testes automáticos no Windows: `CODICE_TEST_OFFSCREEN=1` (só em debug) abre a janela fora da tela e sem foco, para não aparecer na frente de quem usa o PC.
 
 ## Motor (`engine/`)

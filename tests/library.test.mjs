@@ -88,3 +88,36 @@ test('No Android o app anima mesmo com as animações do aparelho desligadas', a
     assert.deepEqual(seen, { asked: true, still, animation: still ? 'none' : 'import-spin' })
   }
 })
+
+test('Cada perfil avalia o livro com estrelas e comentário, e as avaliações dos outros aparecem', async t => {
+  for (const options of [{ userAgent: android, viewport: { width: 400, height: 860 } }, { viewport: { width: 1300, height: 900 } }]) {
+    const { page, more } = await library(t, options)
+    const kept = () => page.evaluate(() => window.reviews.a.find(review => review.current))
+    await more('Baixado').click()
+    const section = page.getByRole('region', { name: 'Avaliações' })
+    await section.getByText('O final é ótimo.').waitFor()
+    assert.equal(await section.getByRole('img', { name: '5 estrelas' }).count(), 1)
+    await section.getByText('Todos os perfis veem a sua avaliação.').scrollIntoViewIfNeeded()
+    await section.getByRole('radio', { name: '4 estrelas' }).click()
+    await section.getByRole('button', { name: 'Escrever comentário' }).click()
+    await page.getByRole('textbox', { name: 'Comentário' }).fill('  Gostei muito.  ')
+
+    await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+    await section.getByText('Gostei muito.').waitFor()
+    assert.deepEqual(await kept().then(({ stars, comment }) => ({ stars, comment })), { stars: 4, comment: 'Gostei muito.' })
+    await section.getByText('4,5 de média, 2 avaliações').waitFor()
+    // Other stars keep the comment.
+    await section.getByRole('radio', { name: '1 estrela', exact: true }).click()
+    await section.getByRole('radio', { name: '1 estrela', exact: true, checked: true }).waitFor()
+    await page.waitForFunction(() => window.reviews.a[0].stars === 1)
+    assert.equal((await kept()).comment, 'Gostei muito.')
+    // One that arrives with a sync shows at once.
+    await page.evaluate(() => { window.reviews.a.push({ id: 'p', name: 'Pedro', stars: 3, comment: 'Chegou agora.', updatedAt: 3, current: false }); dispatchEvent(new Event('codice-reviews')) })
+    await section.getByText('Chegou agora.').waitFor()
+    await section.getByRole('button', { name: 'Remover avaliação' }).click()
+    await page.getByRole('dialog', { name: 'Remover avaliação' }).getByRole('button', { name: 'Remover avaliação' }).click()
+    await section.getByText('Toque numa estrela').waitFor()
+    assert.equal(await kept(), undefined)
+    assert.equal(await section.getByText('O final é ótimo.').count(), 1)
+  }
+})

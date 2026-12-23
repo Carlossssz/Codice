@@ -511,6 +511,8 @@ pub struct SyncReport {
     collections: bool,
     /// Categories came from another device.
     categories: bool,
+    /// Reviews came from another device or profile.
+    reviews: bool,
     /// The profile in use was deleted on another device.
     #[serde(rename = "profileGone")]
     profile_gone: bool,
@@ -525,12 +527,15 @@ type Hidden = HashMap<String, (String, Option<String>)>;
 /// The kinds of hidden file each book has.
 pub(crate) const BOOK_FILES: [&str; 4] = ["details", "state", "items", "sessions"];
 
+/// The hidden files that are every profile's: one of each for the account,
+/// with no profile mark (categories.rs, reviews.rs).
+pub(crate) const SHARED_FILES: [&str; 2] = ["categories", "reviews"];
+
 /// A hidden file of the profile in use (`mark`: its id, None for the
 /// legacy profile, whose files have no mark), by its name.
 fn hidden_name(file: &RemoteFile, mark: Option<&str>) -> Option<(String, Option<String>)> {
-    // The categories are every profile's: one file, with no profile mark.
-    if file.properties.get("codice").map(String::as_str) == Some("categories") {
-        return file.properties.get("profile").is_none().then(|| ("categories".into(), None));
+    if let Some(shared) = file.properties.get("codice").filter(|kind| SHARED_FILES.contains(&kind.as_str())) {
+        return file.properties.get("profile").is_none().then(|| (shared.clone(), None));
     }
     if file.properties.get("profile").map(String::as_str) != mark {
         return None;
@@ -583,8 +588,8 @@ fn put(client: &Client, library: &Library, account: &str, hidden: &mut Hidden, n
                 properties["sha"] = sha.into();
             }
             // The profile the file belongs to (none: the legacy profile, and
-            // the categories, which are every profile's).
-            if let Some(mark) = library.profiles()?.drive_mark().filter(|_| name != "categories") {
+            // the shared files, which are every profile's).
+            if let Some(mark) = library.profiles()?.drive_mark().filter(|_| !SHARED_FILES.contains(&name)) {
                 properties["profile"] = mark.into();
             }
             let metadata = serde_json::json!({ "name": format!("{name}.json"), "parents": [HIDDEN], "mimeType": "application/json", "appProperties": properties });
@@ -855,6 +860,8 @@ fn sync(drive: &Drive, library: &Library, token: &str, account: &str) -> Result<
     note(&mut report, "Coleções", result)?;
     let result = sync_categories(&client, library, account, &mut hidden, &mut report);
     note(&mut report, "Categorias", result)?;
+    let result = sync_reviews(&client, library, account, &mut hidden, &mut report);
+    note(&mut report, "Avaliações", result)?;
     let result = send_stats(&client, library, account, &mut hidden);
     note(&mut report, "Tempo de leitura", result)?;
     // Files of books no longer on Drive.
@@ -912,9 +919,11 @@ fn push_only(client: &Client, library: &Library, account: &str) -> Result<Option
         let rows = query.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
         rows.flatten().collect()
     };
-    // Categories changed here, and this profile never saw their file on Drive
+    // Categories or reviews changed here, and this profile never saw their file on Drive
     // (another profile or device may have made it): the full sync looks for it.
-    if hidden.is_empty() || (!hidden.contains_key("categories") && crate::categories::dirty(&library.root)) {
+    if hidden.is_empty() || (!hidden.contains_key("categories") && crate::categories::dirty(&library.root))
+        || (!hidden.contains_key("reviews") && crate::reviews::dirty(library)?)
+    {
         return Ok(None);
     }
     trash_pending(client, library, account)?;
@@ -943,6 +952,8 @@ fn push_only(client: &Client, library: &Library, account: &str) -> Result<Option
     note(&mut report, "Coleções", result)?;
     let result = sync_categories(client, library, account, &mut hidden, &mut report);
     note(&mut report, "Categorias", result)?;
+    let result = sync_reviews(client, library, account, &mut hidden, &mut report);
+    note(&mut report, "Avaliações", result)?;
     let result = send_stats(client, library, account, &mut hidden);
     note(&mut report, "Tempo de leitura", result)?;
     Ok(Some(report))
@@ -1163,6 +1174,31 @@ fn sync_categories(client: &Client, library: &Library, account: &str, hidden: &m
     if step == data::Step::Send {
         put(client, library, account, hidden, "categories", &mine)?;
         crate::categories::sent(root, &mine)?;
+    }
+    Ok(())
+}
+
+/// The reviews (reviews.rs): every profile's, in one file, like the categories.
+fn sync_reviews(client: &Client, library: &Library, account: &str, hidden: &mut Hidden, report: &mut SyncReport) -> Result<()> {
+    let (mine, dirty) = crate::reviews::local(library, account)?;
+    let remote = hidden.get("reviews").cloned();
+    let step = data::step(dirty, dirty, remote.as_ref().map(|(_, v)| v.as_deref()), known(library, account, "reviews")?.as_deref());
+    if step == data::Step::Fetch {
+        let (id, version) = remote.unwrap_or_default();
+        let theirs: crate::reviews::Data = client.fetch(&id)?;
+        if crate::reviews::apply(library, account, &theirs)? {
+            report.reviews = true;
+        }
+        remember(library, account, "reviews", &id, version.as_deref())?;
+        let (joined, _) = crate::reviews::local(library, account)?;
+        if joined != theirs {
+            put(client, library, account, hidden, "reviews", &joined)?;
+        }
+        return crate::reviews::sent(library, account, &joined);
+    }
+    if step == data::Step::Send {
+        put(client, library, account, hidden, "reviews", &mine)?;
+        crate::reviews::sent(library, account, &mine)?;
     }
     Ok(())
 }
@@ -1419,7 +1455,7 @@ pub(crate) fn pending(library: &Library) -> Result<bool> {
                 EXISTS(SELECT 1 FROM drive_trash) OR EXISTS(SELECT 1 FROM books WHERE drive_meta_dirty=1 OR items_dirty=1 OR sessions_dirty=1 OR (drive_export=1 AND drive_id IS NULL))
                 OR EXISTS(SELECT 1 FROM book_state WHERE dirty=1) OR EXISTS(SELECT 1 FROM preferences WHERE colors_dirty=1)
                 OR EXISTS(SELECT 1 FROM collections_sync WHERE dirty=1) OR ?1)",
-            [crate::categories::dirty(&library.root)],
+            [crate::categories::dirty(&library.root) || crate::reviews::dirty(library)?],
             |r| r.get(0),
         )
         .map_err(|e| e.to_string())

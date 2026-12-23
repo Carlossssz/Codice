@@ -133,6 +133,7 @@ function App({ profile, onProfileChanged }: { profile: Profile; onProfileChanged
           if (report.reading) await loadBookStates();
           if (report.collections) window.dispatchEvent(new Event("codice-collections"));
           if (report.categories) window.dispatchEvent(new Event("codice-categories"));
+          if (report.reviews) window.dispatchEvent(new Event("codice-reviews"));
           await refresh();
           const offline = report.failed.length > 0 && report.failed.every(failure => offlineError.test(failure));
           if (offline) offlinePending.current = true;

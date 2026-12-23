@@ -11,6 +11,18 @@ const book = (id: string, title: string, downloaded: boolean): Book =>
 const books = [book('a', 'Baixado', true), book('b', 'Na nuvem', false), book('c', 'Outro', true)]
 const nothing = async () => {}
 
+// The reviews (reviews.rs), with another profile's already there.
+type Kept = { id: string; name: string; stars: number; comment: string; updatedAt: number; current: boolean }
+const reviews: Record<string, Kept[]> = { a: [{ id: 'o', name: 'Marina', stars: 5, comment: 'Li em dois dias.\nO final é ótimo.', updatedAt: 1, current: false }] }
+Object.assign(window, { reviews, __TAURI_INTERNALS__: { transformCallback: () => 0, async invoke(cmd: string, args: { bookId: string; stars: number; comment: string }) {
+  const kept = reviews[args?.bookId] ?? []
+  const others = kept.filter(review => !review.current)
+  if (cmd === 'book_reviews') return structuredClone(kept)
+  if (cmd === 'set_book_review') { reviews[args.bookId] = [{ id: 'eu', name: 'Teste', stars: args.stars, comment: args.comment, updatedAt: 2, current: true }, ...others]; return null }
+  if (cmd === 'remove_book_review') { reviews[args.bookId] = others; return null }
+  throw 'sem ' + cmd
+} } })
+
 function Harness() {
   const [reading, setReading] = useState(false)
   Object.assign(window, { setReading })

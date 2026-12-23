@@ -1058,6 +1058,30 @@ dialog.book-page::backdrop { background: #000; }
 .library .book-page-chips [aria-checked="true"] { background: #35291d; border-color: #8a6434; color: #f0c47f; padding-left: 11px; }
 .library .book-page-chips svg { width: 16px; height: 16px; stroke-width: 2.4; }
 .library .book-page-chips .book-page-chip-new { color: #e5b66e; border-style: dashed; border-color: #5a4a36; background: transparent; padding-left: 11px; }
+/* Avaliações (Reviews.tsx). */
+.review-average { display: inline-flex; align-items: center; gap: 5px; float: right; margin-right: 3px; color: #958c80; font-size: 12.5px; font-weight: 400; }
+.review-average svg { width: 14px; height: 14px; color: #e5b66e; }
+.review-average svg, .review-stars svg, .review-rate svg { stroke-width: 1.5; }
+.review-own { display: grid; gap: 12px; padding: 12px 14px 14px; background: #151413; border: 1px solid #302b25; border-radius: 14px; }
+.review-own > p { margin: 0; }
+.review-own > p[role="alert"] { color: #f0a299; }
+.review-rate { display: flex; justify-content: center; gap: 2px; }
+.library .review-rate button { display: grid; place-items: center; width: 50px; height: 48px; min-height: 0; padding: 0; background: transparent; border: 0; border-radius: 12px; color: #6d6151; }
+.library .review-rate button[data-on] { color: #f0c47f; }
+.review-rate svg { width: 32px; height: 32px; }
+.review-hint { color: #958c80; font-size: 13px; text-align: center; }
+.review-own .book-page-chips { justify-content: center; }
+.library .review-own .book-page-chips button { padding: 0 11px; }
+.review-comment { margin: 0; color: #d4cbbe; font: 15px/1.55 Georgia, serif; white-space: pre-line; overflow-wrap: anywhere; }
+.review-others { margin-top: 10px; }
+.book-page-others.review-others li { align-items: flex-start; padding: 11px 0; }
+.review-others li > div { display: grid; flex: 1; gap: 5px; min-width: 0; min-height: 34px; align-content: center; }
+.review-who { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.review-who > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-stars { display: inline-flex; flex: none; gap: 1px; color: #e5b66e; }
+.review-stars svg { width: 17px; height: 17px; }
+.review-text { width: 100%; box-sizing: border-box; min-height: 130px; padding: 12px 14px; resize: vertical; color: #f3ede2; background: #151413; border: 1px solid #3a342c; border-radius: 12px; font: 16px/1.5 Georgia, serif; }
+html[data-desktop] .review-rate button:hover:not(:disabled) { background: #221c15; }
 .book-page-hint { margin: 10px 0 0 3px; color: #958c80; font-size: 13px; }
 .book-page-description {
   margin: 0; color: #d4cbbe; font: 15px/1.6 Georgia, serif; white-space: pre-line;

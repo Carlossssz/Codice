@@ -13,6 +13,8 @@ export const icons = {
   import: "M12 3v11m-4-4 4 4 4-4M4 15v5h16v-5",
   library: "M3 4h4v16H3zM9 4h4v16H9zm6 1 3-1 4 15-3 1z",
   heart: "M20.8 5.6a5 5 0 0 0-7 0L12 7.4l-1.8-1.8a5 5 0 0 0-7 7L12 21l8.8-8.4a5 5 0 0 0 0-7Z",
+  star: "m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z",
+  starFull: "m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z",
   bookmark: "M6 3h12v18l-6-5-6 5V3Z",
   check: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Zm-14 0 3 3 5-6",
   person: "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2Z",
@@ -56,5 +58,5 @@ export type IconName = keyof typeof icons;
 
 export function Icon({ name }: { name: IconName }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    strokeWidth={name === "more" ? 3 : 1.7} strokeLinecap="round" strokeLinejoin="round"><path d={icons[name]}/></svg>;
+    strokeWidth={name === "more" ? 3 : 1.7} strokeLinecap="round" strokeLinejoin="round" style={name === "starFull" ? { fill: "currentColor" } : undefined}><path d={icons[name]}/></svg>;
 }
