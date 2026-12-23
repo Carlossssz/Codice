@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { type Preferences } from './engine'
+import { columnsOf, maxMargin } from './pageArea'
+import { useWindowSize } from '../platform'
 import { Choice } from '../Choice'
 import { ColorChoice } from './ColorChoice'
 import { builtinFonts, importFont, pickFontFile, userPrefix, useUserFonts } from './fonts'
@@ -12,12 +14,13 @@ import { t, tm, locale } from "../i18n/index.ts";
  * size stay on the bar; the rest open in small menus below their button, as
  * in Google Docs. At the right end, the window's own buttons: the reader's
  * window has no frame, so nothing moves when the bars hide. `fixed`: a PDF. */
-export function Ribbon({ value, onChange, onCreatePreset, fixed }: {
-  value: Preferences; onChange: (prefs: Preferences) => void; onCreatePreset?: () => void; fixed: boolean
+export function Ribbon({ value, onChange, onCreatePreset, onOpenSettings, fixed }: {
+  value: Preferences; onChange: (prefs: Preferences) => void; onCreatePreset?: () => void; onOpenSettings?: () => void; fixed: boolean
 }) {
   function change<K extends keyof Preferences>(key: K, next: Preferences[K]) {
     onChange({ ...value, [key]: next })
   }
+  const widest = maxMargin(useWindowSize().width, value)
   const userFonts = useUserFonts()
   const [fontError, setFontError] = useState('')
   const fonts = [...builtinFonts, ...userFonts.map(font => ({ value: userPrefix + font.family, label: font.family }))]
@@ -31,12 +34,15 @@ export function Ribbon({ value, onChange, onCreatePreset, fixed }: {
     }
   }
   const number = (key: Numeric, label: string, disabled = false) => {
-    const [min, max, by] = limits[key]
-    const step = (direction: number) => change(key, Math.min(max, Math.max(min, Number((value[key] + direction * by).toFixed(1)))))
+    const [min, limit, by] = limits[key]
+    const max = key === 'horizontalMargin' ? widest : limit
+    const current = Math.min(max, value[key])
+    const step = (direction: number) => change(key, Math.min(max, Math.max(min, Number((current + direction * by).toFixed(1)))))
     return <span className="ribbon-number" role="group" aria-label={label} title={label}>
-      <button type="button" aria-label={t("Diminuir {0}", label.toLocaleLowerCase('pt'))} disabled={disabled || value[key] <= min} onClick={() => step(-1)}>−</button>
-      <output>{format(value[key])}</output>
-      <button type="button" aria-label={t("Aumentar {0}", label.toLocaleLowerCase('pt'))} disabled={disabled || value[key] >= max} onClick={() => step(1)}>+</button>
+      <button type="button" aria-label={t("Diminuir {0}", label.toLocaleLowerCase('pt'))} disabled={disabled || current <= min} onClick={() => step(-1)}>−</button>
+      {key === 'horizontalMargin' ? <TypedNumber label={label} value={current} max={max} disabled={disabled} onChange={next => change(key, next)}/>
+        : <output>{format(current)}</output>}
+      <button type="button" aria-label={t("Aumentar {0}", label.toLocaleLowerCase('pt'))} disabled={disabled || current >= max} onClick={() => step(1)}>+</button>
     </span>
   }
   const alignment = alignments.find(([align]) => align === value.alignment) ?? alignments[0]
@@ -94,7 +100,7 @@ export function Ribbon({ value, onChange, onCreatePreset, fixed }: {
           {close => <>
             <Item on={value.margins} onClick={() => change('margins', !value.margins)}>{t("Margens laterais")}</Item>
             <hr/>
-            {margins.map(margin => <Item key={margin} on={value.margins && value.horizontalMargin === margin} disabled={!value.margins}
+            {margins.filter(margin => margin <= widest).map(margin => <Item key={margin} on={value.margins && value.horizontalMargin === margin} disabled={!value.margins}
               onClick={() => { change('horizontalMargin', margin); close() }}>{margin} px</Item>)}
             <hr/>
             <div className="ribbon-menu-row" aria-disabled={!value.margins}>{t("Personalizada")} {number('horizontalMargin', t("Margem horizontal"), !value.margins)}</div>
@@ -102,10 +108,10 @@ export function Ribbon({ value, onChange, onCreatePreset, fixed }: {
         </Menu>
       </>}
       <i className="ribbon-divider" aria-hidden="true"/>
-      <Menu label={t("Página")} trigger={icon(value.spread === 'always' ? paths.twoPages : paths.onePage)}>
+      <Menu label={t("Página")} trigger={icon(columnsOf(value) === 2 ? paths.twoPages : paths.onePage)}>
         {close => <>
-          <Item on={value.spread === 'none'} onClick={() => { change('spread', 'none'); close() }}>{t("Uma página")}</Item>
-          <Item on={value.spread === 'always'} onClick={() => { change('spread', 'always'); close() }}>{t("Duas páginas")}</Item>
+          <Item on={columnsOf(value) === 1} onClick={() => { change('spread', 'none'); close() }}>{t("Uma página")}</Item>
+          <Item on={columnsOf(value) === 2} disabled={value.scroll} onClick={() => { change('spread', 'always'); close() }}>{t("Duas páginas")}</Item>
           <hr/>
           <Item on={!value.scroll} onClick={() => { change('scroll', false); close() }}>{t("Virar para o lado")}</Item>
           <Item on={value.scroll} onClick={() => { change('scroll', true); close() }}>{t("Rolar para baixo")}</Item>
@@ -113,6 +119,8 @@ export function Ribbon({ value, onChange, onCreatePreset, fixed }: {
       </Menu>
     </div>
     {fontError && <p className="ribbon-error" role="alert">{tm(fontError)}</p>}
+    {onOpenSettings && <button type="button" className="ribbon-settings" aria-label={t("Configurações")} title={t("Configurações")}
+      onClick={onOpenSettings}>{icon('M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4')}</button>}
     <WindowButtons/>
   </div>
 }
@@ -183,10 +191,35 @@ function Item({ on, disabled, onClick, children }: { on?: boolean; disabled?: bo
   </button>
 }
 
+/** A number that can also be typed: it is used a moment after the last key, or on Enter. */
+function TypedNumber({ label, value, max, disabled, onChange }: { label: string; value: number; max: number; disabled: boolean; onChange: (value: number) => void }) {
+  const [text, setText] = useState(String(value))
+  const apply = useRef(onChange)
+  apply.current = onChange
+  const timer = useRef(0)
+  useEffect(() => setText(String(value)), [value])
+  function use(typed: string) {
+    clearTimeout(timer.current)
+    if (!typed) return
+    const next = Math.min(max, Number(typed))
+    setText(String(next))
+    if (next !== value) apply.current(next)
+  }
+  return <input type="text" inputMode="numeric" aria-label={label} value={text} disabled={disabled}
+    onFocus={event => event.target.select()}
+    onChange={event => {
+      const typed = event.target.value.replace(/\D/g, '').slice(0, 4)
+      setText(typed)
+      clearTimeout(timer.current)
+      timer.current = window.setTimeout(() => use(typed), 700)
+    }}
+    onKeyDown={event => { if (event.key === 'Enter') use(text) }}/>
+}
+
 type Numeric = 'size' | 'leading' | 'horizontalMargin'
-const limits = { size: [12, 40, 1], leading: [1, 2.5, 0.1], horizontalMargin: [0, 64, 1] } as const
+const limits = { size: [12, 40, 1], leading: [1, 2.5, 0.1], horizontalMargin: [0, Infinity, 1] } as const
 const leadings = [1.2, 1.4, 1.6, 1.8, 2, 2.4]
-const margins = [0, 10, 25, 40, 64]
+const margins = [0, 10, 25, 40, 64, 100, 150, 200]
 const format = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: 1 })
 
 const paths = {

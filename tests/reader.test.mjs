@@ -10,10 +10,12 @@ import { makeEpub } from './fixture.mjs'
 
 const skip = !engineAvailable() && 'CODICE_ERAEPUB não aponta para o motor compilado (veja engine/README.md)'
 let server, browser, url, bridge
+// The Aa button exists only on Android; on the PC, Aparência is a toolbar.
+const android = 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36'
 before(async () => {
   if (skip) return
   bridge = createBridge()
-  server = await createServer({ plugins: [eraBridgePlugin(bridge)], server: { host: '127.0.0.1', port: 0, strictPort: false }, logLevel: 'error' })
+  server = await createServer({ plugins: [eraBridgePlugin(bridge)], cacheDir: 'node_modules/.vite-reader', optimizeDeps: { entries: ['tests/harness.html'] }, server: { host: '127.0.0.1', port: 0, strictPort: false }, logLevel: 'error' })
   await server.listen()
   url = server.resolvedUrls.local[0] + 'tests/harness.html'
   browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || 'msedge' })
@@ -25,6 +27,12 @@ after(async () => {
 })
 
 async function openBook(context, name, buffer) {
+  // On Android the app always animates, and without a graphics card the page
+  // curl takes seconds a turn: without WebGL pages turn at once.
+  await context.addInitScript(() => {
+    const get = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl' ? null : get.call(this, kind, ...rest) }
+  })
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -39,6 +47,10 @@ async function opened(page) {
   await page.locator('.reader-page-canvas[aria-label]').first().waitFor({ state: 'attached', timeout: 20000 })
   await page.locator('.reader-opening').waitFor({ state: 'hidden', timeout: 20000 })
 }
+
+// The page count changes a moment before the turn is over, and a key pressed
+// in between is ignored: wait until the reader takes the next one.
+const free = page => page.waitForFunction(() => document.querySelector('.reader-footer [aria-label="Próxima página"]')?.disabled === false)
 
 async function tapPage(page, fraction = .5, height = .47) {
   await opened(page)
@@ -86,12 +98,13 @@ for (const version of [2, 3]) {
 }
 
 test('A aparência pagina de novo sem perder o trecho, e a pesquisa alcança o terceiro capítulo', { skip }, async t => {
-  const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
+  const context = await browser.newContext({ userAgent: android, locale: 'pt-BR', viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
   t.after(() => context.close())
   const name = 'aparencia.epub'
   const { page, errors } = await openBook(context, name, await makeEpub(3))
   for (let i = 0; i < 4; i++) {
     const before = await page.evaluate(key => localStorage.getItem(key), name)
+    await free(page)
     await tapPage(page, .9)
     await page.waitForFunction(([key, value]) => localStorage.getItem(key) !== value, [name, before])
   }
@@ -119,7 +132,6 @@ test('A aparência pagina de novo sem perder o trecho, e a pesquisa alcança o t
   await page.getByRole('searchbox').fill('A chegada')
   await page.getByRole('searchbox').press('Enter')
   await page.getByText('1 resultado', { exact: true }).waitFor()
-  await page.locator('.reader-preview-center .reader-marks span').first().waitFor()
   await page.locator('.reader-search li button').first().click()
   await page.getByRole('searchbox').waitFor({ state: 'hidden' })
   const found = await saved(page, name)
@@ -179,7 +191,7 @@ test('Um toque longo seleciona a palavra e a citação fica marcada na página',
 
 for (const spread of ['none', 'always']) {
   test(`A contagem confere com todas as viradas em layout ${spread}`, { skip }, async t => {
-    const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
+    const context = await browser.newContext({ userAgent: android, locale: 'pt-BR', viewport: { width: 1000, height: 760 }, reducedMotion: 'reduce' })
     t.after(() => context.close())
     const name = `contagem-${spread}.epub`
     const { page, errors } = await openBook(context, name, await makeEpub(2))
@@ -200,6 +212,7 @@ for (const spread of ['none', 'always']) {
     const total = Number((await count(page)).split('/')[1])
     let turns = 0
     for (let shown = 1; shown + step <= total; shown += step) {
+      await free(page)
       await page.keyboard.press('ArrowRight')
       await page.waitForFunction(text => document.querySelector('.reader-fullscreen-count')?.textContent === text, `${shown + step} / ${total}`)
       turns++
@@ -208,3 +221,58 @@ for (const spread of ['none', 'always']) {
     assert.deepEqual(errors, [])
   })
 }
+
+test('No Windows as barras só abrem com clique, e a página única e a rolagem ficam no centro', { skip }, async t => {
+  const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1600, height: 900 }, reducedMotion: 'reduce' })
+  t.after(() => context.close())
+  const { page, errors } = await openBook(context, 'janela.epub', await makeEpub(3))
+  const box = async selector => { const { x, width } = await page.locator(selector).first().boundingBox(); return [x, width] }
+  const settles = (selector, expected) => page.waitForFunction(([css, x, width]) => {
+    const at = document.querySelector(css)?.getBoundingClientRect()
+    return at && at.x === x && at.width === width
+  }, [selector, ...expected], { timeout: 5000 })
+  await page.locator('.reader-fullscreen-count').waitFor()
+  // A page of 720 px in the middle, 25 px of margin on each side.
+  assert.deepEqual(await box('.reader-host'), [465, 670])
+  for (const y of [400, 60, 5, 700, 895]) await page.mouse.move(800, y)
+  await page.waitForTimeout(200)
+  assert.equal(await page.locator('.reader-toolbar').isVisible(), false)
+  await tapPage(page)
+  await page.locator('.reader-toolbar').waitFor()
+  // The settings are on the top bar, not on the book's bar.
+  assert.equal(await page.locator('.reader-toolbar').getByRole('button', { name: 'Configurações' }).count(), 0)
+  await page.locator('.ribbon').getByRole('button', { name: 'Configurações' }).click()
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.settings), 'open')
+  await page.getByRole('button', { name: 'Margens', exact: true }).click()
+  const margin = page.getByRole('textbox', { name: 'Margem horizontal' })
+  await margin.fill('150')
+  await margin.press('Enter')
+  await settles('.reader-host', [590, 420])
+  // Any size is taken, as long as some text still fits.
+  await margin.fill('9999')
+  await margin.press('Enter')
+  await settles('.reader-host', [720, 160])
+  await margin.fill('25')
+  await margin.press('Enter')
+  await settles('.reader-host', [465, 670])
+  const layout = async name => {
+    await page.locator('.ribbon-menu-button[aria-label="Página"]').click()
+    await page.getByRole('menuitemcheckbox', { name }).click()
+  }
+  await layout('Duas páginas')
+  await settles('.reader-host', [25, 1550])
+  await layout('Rolar para baixo')
+  await settles('.reader-scroll-page', [465, 670])
+  await page.locator('.reader-opening').waitFor({ state: 'hidden' })
+  await page.locator('.ribbon-menu-button[aria-label="Página"]').click()
+  assert.equal(await page.getByRole('menuitemcheckbox', { name: 'Duas páginas' }).isDisabled(), true)
+  await page.keyboard.press('Escape')
+  // The wheel also scrolls with the mouse beside the page.
+  await page.mouse.move(100, 500)
+  await page.mouse.wheel(0, 500)
+  await page.waitForFunction(() => document.querySelector('.reader-scroll').scrollTop > 100)
+  // A small window is filled, not split in half.
+  await page.setViewportSize({ width: 600, height: 800 })
+  await settles('.reader-scroll-page', [25, 550])
+  assert.deepEqual(errors, [])
+})

@@ -1,3 +1,4 @@
+import { reducedMotion } from '../platform'
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { paint, type PageCache } from './era'
 import type { MarkIndex, MarkRect } from './highlights'
@@ -153,7 +154,7 @@ export function resetPreviewMotion(track: HTMLDivElement) {
 }
 
 export async function slidePreviews(track: HTMLDivElement, fromRight: boolean, moving: () => void) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  if (reducedMotion()) return
   const side = fromRight ? 'right' : 'left'
   const isReady = () => {
     const frames = track.querySelectorAll(`.reader-preview-${side} canvas`)
@@ -352,7 +353,7 @@ export function PagePreviews({ cache, marks, found, trackRef, current, total, co
       : [2, 1].map(k => current - dir * k).filter(page => page >= 0 && page < total).map(page => realPage(page, 0))
     const { pages, target: end } = stripBetween(behind, from, seeking, dir, total)
     const start = behind.length + (now ? (now.at - nearest) * now.dir * dir : 0)
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const reduced = reducedMotion()
     const duration = reduced ? 0 : flingTime(Math.abs(end - start) * 0.76 * track.clientWidth)
     const state = { pages, at: start, dir, side, frame: 0 }
     scroll.current = state
@@ -400,7 +401,7 @@ export function PagePreviews({ cache, marks, found, trackRef, current, total, co
     if (!track) return
     const offset = Number(track.dataset.dragOffset ?? 0)
     resetPreviewMotion(track)
-    if (offset && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (offset && !reducedMotion()) {
       track.animate([{ transform: translate(offset) }, { transform: translate(0) }], { duration: 160, easing: 'ease-out' })
     }
   }

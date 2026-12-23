@@ -1,3 +1,4 @@
+import { reducedMotion } from '../platform'
 import { t } from "../i18n/index.ts";
 // A page turn drawn as a sheet that lifts off the spine and rolls over it,
 // in the manner of the Google Play Books 3D turn (docs/ANIMACAO-VIRADA.md):
@@ -359,7 +360,7 @@ export class CurlTurn {
   }
 
   private start(forward: boolean, pictures: TurnPictures) {
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return null
+    if (reducedMotion()) return null
     try { this.renderer ??= new CurlRenderer(this.canvas) } catch { return null }
     const renderer = this.renderer
     const turn = {

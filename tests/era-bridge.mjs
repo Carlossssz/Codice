@@ -6,8 +6,10 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { open } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 export const engineAvailable = () => !!process.env.CODICE_ERAEPUB && existsSync(process.env.CODICE_ERAEPUB)
 
@@ -28,15 +30,43 @@ function encode(cmd, args) {
   return Buffer.concat(parts)
 }
 
+/** Windows: a named pipe the engine opens as a file, as in process.rs. It has
+ * the read, write and close of a file handle. */
+async function namedPipe(name) {
+  const server = createServer()
+  const connected = new Promise(resolve => server.once('connection', resolve))
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(name, resolve) })
+  let chunks = Buffer.alloc(0), ended = false, wake = () => undefined
+  const socket = connected.then(it => {
+    it.on('data', data => { chunks = chunks.length ? Buffer.concat([chunks, data]) : data; wake() })
+    const end = () => { ended = true; wake() }
+    it.on('end', end); it.on('close', end); it.on('error', end)
+    return it
+  })
+  return {
+    async read(out, at, length) {
+      while (!chunks.length && !ended) await new Promise(resolve => { wake = resolve })
+      const bytesRead = chunks.copy(out, at, 0, length)
+      chunks = chunks.subarray(bytesRead)
+      return { bytesRead }
+    },
+    async write(data) { (await socket).write(data) },
+    async close() { void socket.then(it => it.destroy()); server.close() },
+  }
+}
+
 class Engine {
   static async start(program, fonts) {
     const dir = mkdtempSync(join(tmpdir(), 'era-'))
-    const requests = join(dir, 'requests'), replies = join(dir, 'replies')
-    execFileSync('mkfifo', [requests, replies])
-    const child = spawn(program, [requests, replies], { stdio: 'ignore' })
+    const windows = process.platform === 'win32'
+    const place = windows ? '\\\\.\\pipe\\' + basename(dir) + '-' : dir + '/'
+    const requests = place + 'requests', replies = place + 'replies'
+    const pipes = windows && [await namedPipe(requests), await namedPipe(replies)]
+    if (!windows) execFileSync('mkfifo', [requests, replies])
+    const child = spawn(program, [requests, replies], { stdio: 'ignore', windowsHide: true })
     const engine = new Engine(dir, child)
-    engine.replies = await open(replies, 'r')
-    engine.requests = await open(requests, 'w')
+    engine.replies = pipes ? pipes[1] : await open(replies, 'r')
+    engine.requests = pipes ? pipes[0] : await open(requests, 'w')
     const [ready] = await engine.read()
     if (ready !== 1) throw new Error('Motor não ficou pronto.')
     await engine.call(18, fonts.flatMap((file, i) => [i, file]))
@@ -91,14 +121,15 @@ class Engine {
 const str = value => value.subarray(0, value.indexOf(0) < 0 ? value.length : value.indexOf(0)).toString('utf8')
 
 function fontFiles() {
-  const own = new URL('../src-tauri/fonts/', import.meta.url).pathname
+  const own = fileURLToPath(new URL('../src-tauri/fonts/', import.meta.url))
   const files = readdirSync(own).filter(f => f.endsWith('.ttf')).map(f => own + f)
-  for (const sys of ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf']) {
+  for (const sys of ['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
+    'C:/Windows/Fonts/arial.ttf', 'C:/Windows/Fonts/times.ttf']) {
     if (existsSync(sys)) files.push(sys)
   }
   return files
 }
-const faces = { 'Georgia, serif': 'Gelasio', serif: 'DejaVu Serif', 'sans-serif': 'DejaVu Sans' }
+const faces = { 'Georgia, serif': 'Gelasio', ...(process.platform === 'win32' ? { serif: 'Times New Roman', 'sans-serif': 'Arial' } : { serif: 'DejaVu Serif', 'sans-serif': 'DejaVu Sans' }) }
 
 // Mirrors Layout::config in src-tauri/src/era/mod.rs.
 function config(layout) {

@@ -7,7 +7,7 @@ import { makeEpub } from "./fixture.mjs";
 
 let browser, server, page;
 before(async () => {
-  server = await createServer({
+  server = await createServer({ cacheDir: 'node_modules/.vite-metadata', optimizeDeps: { entries: ['index.html'] },
     server: { port: 0, strictPort: false },
     logLevel: "error",
   });

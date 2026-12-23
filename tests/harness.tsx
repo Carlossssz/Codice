@@ -23,6 +23,7 @@ function Harness() {
           localStorage.setItem(file.key, position)
           document.documentElement.dataset.relocated = position
         }}
+        onOpenSettings={() => { document.documentElement.dataset.settings = 'open' }}
         onClose={() => setFile(undefined)} />
     : <input type="file" accept=".epub" onChange={async event => {
         const book = event.currentTarget.files?.[0]

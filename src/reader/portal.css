@@ -11,6 +11,6 @@
 @keyframes portal-late { to { opacity:1; pointer-events:auto; } }
 @keyframes portal-out { to { opacity:0; } }
 @media (prefers-reduced-motion: reduce) {
-  .reader-portal-back { animation-duration:.01s; }
-  .reader-portal.leaving { animation:portal-out .3s ease forwards; }
+  html[data-desktop] .reader-portal-back { animation-duration:.01s; }
+  html[data-desktop] .reader-portal.leaving { animation:portal-out .3s ease forwards; }
 }

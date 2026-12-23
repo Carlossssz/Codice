@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Appearance } from './Appearance'
 import { Ribbon } from './Ribbon'
 import { Search } from './Search'
@@ -28,7 +28,8 @@ import { useKeepAwake } from './keepAwake'
 import { GoalCountdown, useGoalTimerChoice } from './GoalCountdown'
 import { FocusNudgeLayer } from './FocusNudge'
 import { ScrollPages, type ScrollControl } from './ScrollPages'
-import { isDesktop } from '../platform'
+import { isDesktop, useWindowSize } from '../platform'
+import { sideSpace } from './pageArea'
 import { t, tm } from "../i18n/index.ts";
 import './reader.css'
 
@@ -56,14 +57,6 @@ type Session = { layout: Layout; requested: Layout; hash: number; pages: number;
 type SeekDraft = { page: number; origin: { page: number; total: number } }
 
 const searchColor = '#70c7f2'
-
-/** Windows: how close to the top or the bottom of the window (px) the mouse
- * must move to bring the bars: the Aparência bar and the title bar above,
- * the footer with the progress bar below. */
-const EDGE_TOP = 120
-const EDGE_BOTTOM = 100
-/** Windows: how long the bars stay after the mouse leaves them for the page. */
-const LEAVE_MS = 1200
 
 export default function Reader({ bookId, title, initialCfi, onPosition, onProgress, onClose, onCreatePreset, onOpenSettings, appearanceSettingsOpen = false, pdf = false }: ReaderProps) {
   const host = useRef<HTMLDivElement>(null)
@@ -166,9 +159,9 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   const fakeLook = useMemo(() => ({ ink: prefs.ink, family: prefs.family, size: prefs.size, leading: prefs.leading,
     justify: prefs.alignment === 'justify' || prefs.alignment === 'original', columns }), [prefs.ink, prefs.family, prefs.size, prefs.leading, prefs.alignment, columns])
   // A PDF page brings its own margins (cut to the text by the engine).
-  // In a wide window (Windows) the margins grow to keep lines readable.
-  const sideMargin = prefs.margins && !pdf ? prefs.horizontalMargin : 0
-  const paperStyle = { backgroundColor: prefs.paper, padding: `16px ${sideMargin}px` }
+  // In a wide window (Windows) a single page stays in the middle (pageArea.ts).
+  const side = sideSpace(useWindowSize().width, prefs, pdf)
+  const paperStyle = { backgroundColor: prefs.paper, padding: `16px ${side}px`, '--reader-side': `${side}px` } as CSSProperties
   const previewing = !layoutPending && controls && panel !== 'appearance' && !!session && !!size && !scrolling
   const seekPosition = session ? { page: page * columns + 1, total: total * columns } : null
   const sliderPosition = seekDraft?.origin ?? seekPosition
@@ -742,92 +735,47 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
   // window has no frame while a book is open (main.tsx): its buttons are on
   // that toolbar, so the title bar goes with the bars and the page never moves.
   const ribbon = isDesktop
-  // Windows: moving the mouse shows the bars (without the page previews,
-  // which a click still opens), and a few seconds without moving it hide
-  // them, and the pointer with them, unless an Aparência menu or list, a
-  // panel or chosen text is open, or the mouse is on the toolbar.
-  const [peek, setPeek] = useState(false)
-  // Bars opened with a click: the wait hides only what lies over the page,
-  // and the page stays as the click left it (pedido do Carlos).
-  const [idle, setIdle] = useState(false)
-  // The pointer hides after the same wait, apart from the bars: moving the
-  // mouse over the page shows it again without bringing the bars.
+  // Windows: the bars open only with a click in the middle of the page (or
+  // Esc) and stay until the next one; moving the mouse never brings them
+  // (pedido do Carlos). The pointer hides after 3 s without moving.
   const [still, setStill] = useState(false)
-  const bars = (controls || peek) && !idle
-  const idleBusy = useRef(false)
-  idleBusy.current = panel !== null || !!selection || scrubbing
-  const barsShown = useRef(bars)
-  barsShown.current = bars
-  const idleWait = useRef<() => void>(() => undefined)
+  const pointerBusy = useRef(false)
+  pointerBusy.current = panel !== null || !!selection || scrubbing
   useEffect(() => {
     if (!ribbon) return
-    // Two waits: the bars go 3 s after the mouse was last on them (or
-    // LEAVE_MS after it left them for the page), the pointer 3 s after it
-    // last moved anywhere.
-    let barsTimer = 0
-    let cursorTimer = 0
-    let onBars = false
+    let timer = 0
     let last = { x: -1, y: -1 }
-    const busy = () => idleBusy.current || !!document.querySelector('.ribbon-menu, dialog[open], .reader-ribbon:hover')
-    const wait = (ms = 3000) => {
-      clearTimeout(barsTimer)
-      barsTimer = window.setTimeout(() => {
-        if (busy()) wait()
-        else { setPeek(false); setIdle(true) }
-      }, ms)
-    }
-    const waitCursor = () => {
-      clearTimeout(cursorTimer)
-      cursorTimer = window.setTimeout(() => {
-        if (busy()) waitCursor()
+    const wait = () => {
+      clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        if (pointerBusy.current || document.querySelector('dialog[open]')) wait()
         else setStill(true)
       }, 3000)
     }
-    idleWait.current = () => { wait(); waitCursor() }
     const move = (event: MouseEvent) => {
       // Windows also sends a move when the page changes under a still mouse.
       if (Math.abs(event.screenX - last.x) + Math.abs(event.screenY - last.y) < 3) return
       last = { x: event.screenX, y: event.screenY }
       setStill(false)
-      waitCursor()
-      // Only the edges bring the bars: the top, where the back button is,
-      // and the bottom, where the progress bar is (pedido do Carlos).
-      const edge = event.clientY <= EDGE_TOP || event.clientY >= innerHeight - EDGE_BOTTOM
-      const over = edge || (event.target instanceof Element && !!event.target.closest('.reader-ribbon, .reader-toolbar, .reader-footer, .ribbon-menu'))
-      if (edge) {
-        setPeek(true)
-        setIdle(false)
-      }
-      if (over) wait()
-      // Out of the bars and onto the page: they go a moment later (pedido do Carlos).
-      else if (onBars && barsShown.current) wait(LEAVE_MS)
-      onBars = over
+      wait()
     }
-    const other = () => { if (barsShown.current) wait() }
+    wait()
     addEventListener('mousemove', move, true)
-    const events = ['pointerdown', 'keydown', 'wheel'] as const
-    events.forEach(name => addEventListener(name, other, true))
-    return () => {
-      clearTimeout(barsTimer)
-      clearTimeout(cursorTimer)
-      removeEventListener('mousemove', move, true)
-      events.forEach(name => removeEventListener(name, other, true))
-    }
+    return () => { clearTimeout(timer); removeEventListener('mousemove', move, true) }
   }, [ribbon])
-  // Bars opened with a click hide after the same wait.
-  useEffect(() => { if (ribbon && controls) { setIdle(false); idleWait.current() } }, [ribbon, controls])
   const changePrefs = (next: Preferences) => {
     setPrefs(next)
     void savePreferences(next).catch(cause => setError(t("Falha ao salvar a aparência. {0}", String(cause))))
   }
-  return <main className={ribbon ? 'reader-shell reader-with-ribbon' : 'reader-shell'} data-idle={(ribbon && still && !bars) || undefined}>
-    {ribbon && <div className="reader-ribbon" hidden={!bars}>
-      {prefsReady && <Ribbon value={prefs} fixed={pdf} onCreatePreset={onCreatePreset} onChange={changePrefs}/>}
+  return <main className={ribbon ? 'reader-shell reader-with-ribbon' : 'reader-shell'} data-idle={(ribbon && still && !controls) || undefined}>
+    {ribbon && <div className="reader-ribbon" hidden={!controls}>
+      {prefsReady && <Ribbon value={prefs} fixed={pdf} onCreatePreset={onCreatePreset} onChange={changePrefs}
+        onOpenSettings={onOpenSettings && (() => { setPanel(null); onOpenSettings() })}/>}
     </div>}
-    <header className="reader-toolbar" hidden={!bars || panel === 'appearance'}>
+    <header className="reader-toolbar" hidden={!controls || panel === 'appearance'}>
       <button aria-label={t("Biblioteca")} disabled={seekPreview !== null} onClick={onClose}><ReaderIcon name="back"/></button><strong>{title || t("Leitor")}</strong>
       <button aria-label={t("Pesquisar")} aria-expanded={panel === 'search'} disabled={!session || seekPreview !== null} onClick={() => setPanel(panel === 'search' ? null : 'search')}><ReaderIcon name="search"/></button>
-      {onOpenSettings && <button aria-label={t("Configurações")} disabled={seekPreview !== null} onClick={() => { setPanel(null); onOpenSettings() }}><ReaderIcon name="settings"/></button>}
+      {!ribbon && onOpenSettings && <button aria-label={t("Configurações")} disabled={seekPreview !== null} onClick={() => { setPanel(null); onOpenSettings() }}><ReaderIcon name="settings"/></button>}
       {!ribbon && <button aria-label={t("Aparência")} aria-expanded={panel === 'appearance'} disabled={!prefsReady || seekPreview !== null} onClick={() => setPanel('appearance')}><b aria-hidden="true">Aa</b></button>}
     </header>
     {/* Floating just below Aa, with the bars (Android). */}
@@ -881,13 +829,13 @@ export default function Reader({ bookId, title, initialCfi, onPosition, onProgre
         turn={forward => void turn(forward)} swipe={right => interactions.current?.swipe(right === rtl)}
         seeking={seekDraft ? Math.min(total - 1, Math.floor((seekDraft.page - 1) / columns)) : null}/>}
       <canvas ref={curlCanvas} className="reader-curl" hidden aria-hidden="true"/>
-      {((!bars && !controls) || panel === 'appearance') && seekPosition && <span className="reader-fullscreen-count" style={{ color: prefs.ink, backgroundColor: prefs.paper }}>
+      {(!controls || panel === 'appearance') && seekPosition && <span className="reader-fullscreen-count" style={{ color: prefs.ink, backgroundColor: prefs.paper }}>
         {seekPosition.page} / {seekPosition.total}
       </span>}
       <FocusNudgeLayer page={scrolling ? scrollStep : page} paper={prefs.paper}
         onShowing={showing => { if (showing) sessionTracker.current?.pause(); else sessionTracker.current?.resume() }}
 reading={ready && !layoutPending && !!session && !controls && !panel && !selection && !scrubbing && !jumping && !error}/>
-      {seekPosition && <GoalCountdown tracker={sessionTracker} ink={prefs.ink} paper={prefs.paper} timer={((!bars && !controls) || panel === 'appearance') && goalTimer}/>}
+      {seekPosition && <GoalCountdown tracker={sessionTracker} ink={prefs.ink} paper={prefs.paper} timer={(!controls || panel === 'appearance') && goalTimer}/>}
     </div>
     {returnTo !== null && session && returnTo < total && !scrubbing && panel === null && !selection &&
       <div className="reader-return" data-raised={controls || undefined} role="group" aria-label={t("Última posição")}>
@@ -908,7 +856,7 @@ reading={ready && !layoutPending && !!session && !controls && !panel && !selecti
       colorClose={() => { choosingColor.current = false }}/>}
     {translation && <TranslationCard value={translation} close={closeTranslation} retry={() => translateSelection(translation.original)}
       copy={text => { void navigator.clipboard.writeText(text).then(() => setNotice(t("Tradução copiada"))).catch(cause => setError(String(cause))) }}/>}
-    <footer className="reader-footer" hidden={!bars || panel === 'appearance'}>
+    <footer className="reader-footer" hidden={!controls || panel === 'appearance'}>
       <button aria-label={t("Página anterior")} disabled={!session || busy || seekPreview !== null || atStart} onClick={() => void turn(false)}><ReaderIcon name={rtl ? 'right' : 'left'}/></button>
       <div className="reader-page-current">
         <button className="reader-chapters" aria-label={t("Conteúdo do livro")} aria-expanded={panel === 'index'}

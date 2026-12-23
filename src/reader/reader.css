@@ -30,7 +30,9 @@
 .reader-page-canvas[hidden] { display:none; }
 /* Aa › Leitura › Rolar para baixo: the pages in one strip that scrolls. */
 .reader-page[data-scroll] { touch-action:pan-y; }
-.reader-scroll { position:absolute; inset:0; overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; scrollbar-width:none; }
+/* As wide as the window, so the wheel and the finger scroll it from the sides too. */
+.reader-page[data-scroll] .reader-host { overflow:visible; }
+.reader-scroll { position:absolute; inset:0 calc(-1 * var(--reader-side, 0px)); padding-inline:var(--reader-side, 0px); overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain; touch-action:pan-y; scrollbar-width:none; }
 .reader-scroll::-webkit-scrollbar { display:none; }
 .reader-scroll[data-locked] { overflow-y:hidden; }
 .reader-scroll-strip { position:relative; width:100%; }
@@ -74,8 +76,8 @@
 @keyframes cheer-draw { to { stroke-dashoffset:0; } }
 @keyframes cheer-glow { 0% { box-shadow:0 6px 24px #0006, 0 0 0 0 #9bdcaa55; } 100% { box-shadow:0 6px 24px #0006, 0 0 0 14px #9bdcaa00; } }
 @media(prefers-reduced-motion:reduce) {
-  .reader-goal-cheer { animation:cheer-out .45s ease-in 2.95s forwards; transform:translateX(-50%); }
-  .cheer-ring, .cheer-check { animation:none; stroke-dashoffset:0; }
+  html[data-desktop] .reader-goal-cheer { animation:cheer-out .45s ease-in 2.95s forwards; transform:translateX(-50%); }
+  html[data-desktop] .cheer-ring, html[data-desktop] .cheer-check { animation:none; stroke-dashoffset:0; }
 }
 .reader-preview-track { position:absolute; inset:0; will-change:transform; }
 .reader-preview-card {
@@ -123,7 +125,7 @@
 .reader-pin[aria-pressed=true] .reader-pin-head { fill:currentColor; }
 .reader-pin[aria-pressed=true] svg { animation:reader-pin-mark .27s ease-out; }
 @keyframes reader-pin-mark { 0% { transform:scale(.82); } 65% { transform:scale(1.21); } 100% { transform:scale(1); } }
-@media(prefers-reduced-motion:reduce) { .reader-pin svg { animation:none !important; transition:none; } }
+@media(prefers-reduced-motion:reduce) { html[data-desktop] .reader-pin svg { animation:none !important; transition:none; } }
 .reader-page-slider {
   grid-column:1/-1; appearance:none; -webkit-appearance:none;
   width:100%; height:44px; margin:0; padding:0; background:transparent; cursor:grab; touch-action:none;
@@ -262,7 +264,7 @@ dialog.book-sheet.reader-appearance {
 @keyframes translation-fade { from { opacity:0; } }
 @keyframes translation-in { from { opacity:0; transform:translateY(10px) scale(.97); } }
 @keyframes translation-shimmer { from { background-position:200% 0; } to { background-position:-200% 0; } }
-@media(prefers-reduced-motion:reduce) { .reader-translation-backdrop,.reader-translation,.reader-translation-loading i { animation:none; } }
+@media(prefers-reduced-motion:reduce) { html[data-desktop] .reader-translation-backdrop, html[data-desktop] .reader-translation, html[data-desktop] .reader-translation-loading i { animation:none; } }
 
 /* Windows: in a wide window the top bar and the page bar stay a compact strip in the middle,
    not the whole width of the screen. */
@@ -281,9 +283,9 @@ html[data-desktop] :is(.reader-toolbar,.reader-footer) { inset-inline:max(clamp(
   overflow-x:auto; scrollbar-width:none;
 }
 .ribbon-tools::-webkit-scrollbar { display:none; }
-/* As wide as the window buttons on the right, so the tools sit in the middle
+/* As wide as the settings and window buttons on the right, so the tools sit in the middle
    of the window; it gives way first when the window is narrow. */
-.ribbon::before { content:""; flex:0 50 138px; min-width:0; }
+.ribbon::before { content:""; flex:0 50 178px; min-width:0; }
 .ribbon-tools > :first-child { margin-left:auto; }
 .ribbon-tools > :last-child { margin-right:auto; }
 .ribbon-divider { flex:none; width:1px; height:22px; margin:0 8px; background:#332b22; }
@@ -303,7 +305,11 @@ html[data-desktop] :is(.reader-toolbar,.reader-footer) { inset-inline:max(clamp(
 .ribbon-font-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .ribbon-number { display:inline-flex; align-items:center; flex:none; height:30px; margin-left:4px; border:1px solid #3a3128; border-radius:6px; }
 .ribbon-number button { min-width:26px; width:26px; height:28px; min-height:28px; padding:0; border:0; border-radius:5px; color:#c9b69e; font-size:16px; }
-.ribbon-number output { min-width:32px; text-align:center; font-variant-numeric:tabular-nums; color:#f1e7d8; }
+.ribbon-number input { width:40px; height:28px; padding:0; background:transparent; border:0; font:inherit; }
+.ribbon-number input:focus-visible { outline:0; background:#2f271f; }
+.ribbon-number :is(output,input) { min-width:32px; text-align:center; font-variant-numeric:tabular-nums; color:#f1e7d8; }
+.ribbon .ribbon-settings { width:40px; height:100%; min-height:0; margin-left:8px; border-radius:0; color:#cfc3b2; }
+.ribbon-settings + .ribbon-window { margin-left:0; }
 .ribbon-window { display:flex; flex:none; height:100%; margin-left:8px; }
 .ribbon-window button { height:100%; min-height:0; width:46px; border-radius:0; color:#cfc3b2; }
 .ribbon-window button:hover:not(:disabled) { background:#2a241d; }

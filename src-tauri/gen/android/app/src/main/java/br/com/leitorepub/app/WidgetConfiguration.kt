@@ -528,6 +528,34 @@ class WidgetConfiguration : Activity() {
     /** The places wheel open over a cover, if any. */
     private var wheel: (() -> Unit)? = null
 
+    /** Moves a view on the clock, frame by frame. View.animate() would follow
+     * the phone's animator scale and jump to the end with "Remove animations"
+     * on, which is not to change the app (pedido do Carlos, 23/12/2026). A new
+     * movement of the same view takes the place of the one under way. */
+    private fun glide(
+        view: View, x: Float, y: Float, scale: Float, alpha: Float, delay: Long, duration: Long,
+        curve: android.view.animation.Interpolator = android.view.animation.AccelerateDecelerateInterpolator(),
+        end: () -> Unit = {},
+    ) {
+        val began = android.os.SystemClock.uptimeMillis() + delay
+        val from = floatArrayOf(view.translationX, view.translationY, view.scaleX, view.alpha)
+        val step = object : Runnable {
+            override fun run() {
+                if (view.tag !== this) return
+                val time = ((android.os.SystemClock.uptimeMillis() - began).toFloat() / duration).coerceIn(0f, 1f)
+                val at = curve.getInterpolation(time)
+                fun between(start: Float, stop: Float) = start + (stop - start) * at
+                view.translationX = between(from[0], x)
+                view.translationY = between(from[1], y)
+                between(from[2], scale).let { view.scaleX = it; view.scaleY = it }
+                view.alpha = between(from[3], alpha).coerceIn(0f, 1f)
+                if (time < 1f) view.postOnAnimation(this) else { view.tag = null; end() }
+            }
+        }
+        view.tag = step
+        view.postOnAnimation(step)
+    }
+
     /** The three places as round buttons that spring out of the cover's
      * middle and rise above the book, over everything: 2 to the left, 1 at
      * the top, 3 to the right, as they stand in the fan. The book's own place
@@ -569,15 +597,13 @@ class WidgetConfiguration : Activity() {
             layer.isClickable = false
             bubbles.forEach { it.isClickable = false }
             bubbles.reversed().forEachIndexed { order, bubble ->
-                bubble.animate().cancel()
-                bubble.animate().translationX(0f).translationY(0f).scaleX(0.2f).scaleY(0.2f).alpha(0f)
-                    .setStartDelay(order * 30L).setDuration(190).setInterpolator(android.view.animation.AnticipateInterpolator(1.1f)).start()
+                glide(bubble, 0f, 0f, 0.2f, 0f, order * 30L, 190, android.view.animation.AnticipateInterpolator(1.1f))
             }
-            layer.animate().alpha(0f).setStartDelay(150).setDuration(140).withEndAction { root.removeView(layer) }.start()
+            glide(layer, 0f, 0f, 1f, 0f, 150, 140) { root.removeView(layer) }
         }
         layer.setOnClickListener { close() }
         root.addView(layer, FrameLayout.LayoutParams(-1, -1))
-        layer.animate().alpha(1f).setDuration(120).start()
+        glide(layer, 0f, 0f, 1f, 1f, 0, 120)
         val size = dp(46)
         // Above the book's top edge, in an arch; kept on the screen.
         val spread = dp(58).toFloat()
@@ -605,8 +631,7 @@ class WidgetConfiguration : Activity() {
                     leftMargin = (cx - size / 2f).toInt()
                     topMargin = (cy - size / 2f).toInt()
                 })
-                bubble.animate().translationX(offset.first).translationY(offset.second).scaleX(1f).scaleY(1f).alpha(1f)
-                    .setStartDelay(order * 35L).setDuration(230).setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+                glide(bubble, offset.first, offset.second, 1f, 1f, order * 35L, 230, android.view.animation.OvershootInterpolator(1.2f))
             }
         wheel = close
     }

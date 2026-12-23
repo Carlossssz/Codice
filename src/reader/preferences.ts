@@ -13,7 +13,7 @@ export async function loadPreferences(): Promise<Preferences> {
   const raw = JSON.parse(json)
   if (raw == null || typeof raw !== 'object') throw new Error(t("Formato de preferências inválido."))
   const prefs = { ...defaults }
-  const validMargin = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 64
+  const validMargin = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
   prefs.horizontalMargin = Math.round(validMargin(raw.horizontalMargin) ? raw.horizontalMargin :
     ((validMargin(raw.left) ? raw.left : defaults.horizontalMargin) +
       (validMargin(raw.right) ? raw.right : defaults.horizontalMargin)) / 2)

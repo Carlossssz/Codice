@@ -467,8 +467,8 @@ dialog.color-dialog::backdrop { background: #0009; }
 .import-indicator-icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 @keyframes import-spin { to { transform: rotate(270deg); } }
 @media (prefers-reduced-motion: reduce) {
-  .import-ring-value { transition: none; }
-  .import-ring-value[data-pending] { animation: none; }
+  html[data-desktop] .import-ring-value { transition: none; }
+  html[data-desktop] .import-ring-value[data-pending] { animation: none; }
 }
 .app-picker .picker-create { min-height: 44px; }
 .appearance-presets .primary { background: #e5c390; border-color: #e5c390; color: #231f18; font-weight: 600; }
@@ -705,7 +705,7 @@ dialog.book-sheet.reader-colors { width: min(480px, calc(100% - 14px)); }
 .pull-refresh path[data-ready] { opacity: 1; }
 .pull-refresh[data-syncing] svg { animation: pull-spin .9s linear infinite; }
 @keyframes pull-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .pull-refresh[data-syncing] svg { animation-duration: 2.5s; } }
+@media (prefers-reduced-motion: reduce) { html[data-desktop] .pull-refresh[data-syncing] svg { animation-duration: 2.5s; } }
 /* Books only in Google Drive: grey covers, after the downloaded ones under a marker. */
 .book[data-preview] img, .book[data-preview] .placeholder { filter: grayscale(1); }
 .books-divider {
@@ -1111,8 +1111,8 @@ dialog.book-page::backdrop { background: #000; }
   50% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(45deg); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .nudge-glow::before { animation: none; opacity: .85; }
-  .nudge-star { animation: none; opacity: .9; transform: translate(-50%, -50%); }
+  html[data-desktop] .nudge-glow::before { animation: none; opacity: .85; }
+  html[data-desktop] .nudge-star { animation: none; opacity: .9; transform: translate(-50%, -50%); }
 }
 .sparkle-icon { width: 20px; height: 20px; fill: currentColor; }
 .focus-sample {
@@ -1151,9 +1151,9 @@ html[data-desktop] ::-webkit-scrollbar-thumb:hover { background-color: #5a4b3a; 
   grid-template-rows: auto 1fr;
   align-items: start;
 }
-/* The book chosen with a click, beside the books. */
+/* The book's page, from its ⋮, beside the books. */
 .library-desktop.with-panel { grid-template-columns: auto minmax(0, 1fr) clamp(320px, 27vw, 400px); }
-.library-desktop > :not(.library-sidebar):not(.book-panel) { grid-column: 2; }
+.library-desktop > :not(.library-sidebar):not(.book-panel):not(.window-strip) { grid-column: 2; }
 .library-sidebar {
   grid-column: 1; grid-row: 1 / span 2;
   position: sticky; top: 0; height: 100dvh; overflow-y: auto; overflow-x: hidden;
@@ -1284,7 +1284,6 @@ html[data-desktop] .library .settings-link:not(button):hover { background: none;
 .book-panel .book-page-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .library-desktop .books article[data-focused] .book :is(img, .placeholder) { outline: 2px solid #e5b66e; outline-offset: 3px; }
 .library-desktop .books.list article[data-focused] { background: #15120e; }
-.library-desktop.with-panel .books .edit { visibility: hidden; }
 /* The book's page on a wide window: the cover and the title on the left,
    the rest beside them. */
 @media (min-width: 900px) {

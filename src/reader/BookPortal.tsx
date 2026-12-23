@@ -1,3 +1,4 @@
+import { reducedMotion } from '../platform'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import './portal.css'
 import { openingAnimation, rememberPaper, rememberedInk, rememberedPaper } from './portalSetting'
@@ -55,7 +56,7 @@ export function BookPortal({ paper, ink, leaving, status, error, onBack, intro =
     if (!animated) return
     const context = target?.getContext('2d', { alpha: false })
     if (!target || !context) return
-    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const still = reducedMotion()
     const begin = performance.now()
     if (intro || begin - openedAt > 15000) openedAt = begin
     const ratio = Math.min(2, window.devicePixelRatio || 1)
@@ -377,7 +378,7 @@ export function BookPortal({ paper, ink, leaving, status, error, onBack, intro =
 
   useEffect(() => {
     // A still screen draws once; leaving needs it drawn again.
-    if (leaving && matchMedia('(prefers-reduced-motion: reduce)').matches) state.current.leftAt = performance.now() - exitTime
+    if (leaving && reducedMotion()) state.current.leftAt = performance.now() - exitTime
   }, [leaving])
 
   // With the animation turned off, the plain opening screen from before.

@@ -171,12 +171,12 @@ export default function Library({ books, importing, opening, status, onImport, o
   // Filtrar por categoria, apart from the other filter ("" = every book).
   const [categoryFilter, setCategoryFilter] = useState("");
   const [selected, setSelected] = useState("");
-  const [actions, setActions] = useState<Book | null>(null);
-  // Windows: the book shown in the right panel, and the sidebar folded to its icons.
-  const [focusId, setFocusId] = useState<string | null>(null);
+  // The book whose page is open, from its ⋮.
+  const [infoId, setInfoId] = useState<string | null>(null);
   const [fullscreen, switchFullscreen] = useFullscreen();
   // Windows: "Grade de 3" is not offered; a choice saved before shows as "Grade".
   const viewMode = isDesktop && view.mode === "gridThree" ? "grid" : view.mode;
+  // Windows: the sidebar folded to its icons.
   const [railed, setRailed] = useState(() => { try { return profileStorage.getItem(railKey) === "on"; } catch { return false; } });
   function fold(on: boolean) {
     setRailed(on);
@@ -189,8 +189,6 @@ export default function Library({ books, importing, opening, status, onImport, o
   const [collectionHeader, setCollectionHeader] = useState<HTMLElement | null>(null);
   const [removing, setRemoving] = useState<"" | "ask" | "busy">("");
   const press = useRef<{ timer: number; x: number; y: number; fired: boolean } | null>(null);
-  // Windows: the last click on a book, to open it on a quick second one.
-  const lastClick = useRef<{ id: string; at: number } | null>(null);
   const pickedBooks = picked ? books.filter(book => picked.has(book.id)) : [];
   const shareable = pickedBooks.filter(book => book.downloaded);
   const removable = pickedBooks.filter(book => book.downloaded && book.onDrive);
@@ -376,7 +374,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     const read = statusOf(book) === "Lidos";
     const loading = downloads[book.id];
     const chosen = picked?.has(book.id);
-    return <article key={book.id} data-picked={chosen || undefined} data-focused={(showPanel && focusBook?.id === book.id) || undefined}>
+    return <article key={book.id} data-picked={chosen || undefined} data-focused={(showPanel && infoBook?.id === book.id) || undefined}>
       <button className="book" disabled={opening} data-preview={(separate && !book.downloaded) || undefined} aria-pressed={picked ? !!chosen : undefined}
         {...longPress(book)}
         aria-label={book.downloaded ? undefined : book.title + (loading == null ? t(", no Google Drive, toque para baixar") : t(", baixando {0}%", loading))} onClick={e => {
@@ -384,18 +382,8 @@ export default function Library({ books, importing, opening, status, onImport, o
           // Windows: Ctrl or Shift and a click choose books, as in the Explorer.
           if (isDesktop && (e.ctrlKey || e.shiftKey || e.metaKey)) { if (picked) toggle(book); else setPicked(new Set([book.id])); return; }
           if (picked) toggle(book);
-          // One click shows the book beside the list, another on it hides it.
-          else if (wideWindow) {
-            // A second click soon after (300 ms, shorter than Windows' own
-            // double click) opens the book; otherwise the panel opens or closes.
-            const last = lastClick.current;
-            if (last?.id === book.id && e.timeStamp - last.at < 300) { lastClick.current = null; onOpen(book); return; }
-            lastClick.current = { id: book.id, at: e.timeStamp };
-            setFocusId(focusBook?.id === book.id ? null : book.id);
-          }
           else onOpen(book);
-        }}
-        onKeyDown={e => { if (e.key === "Enter" && !picked && wideWindow) { e.preventDefault(); onOpen(book); } }}>
+        }}>
         {picked && <span className="book-check" aria-hidden="true">{chosen && <Icon name="tick"/>}</span>}
         {book.cover ? <img alt="" src={book.cover} loading="lazy"/> :
           <span className="placeholder" aria-hidden="true">{book.title.slice(0, 1)}</span>}
@@ -410,7 +398,8 @@ export default function Library({ books, importing, opening, status, onImport, o
         {read && book.downloaded && <span className="book-read" aria-hidden="true"><span>{t("Lido")}</span></span>}
         <span className="book-info"><strong>{book.title}</strong><em>{authorOf(book)}</em></span>
       </button>
-      {picked ? <span aria-hidden="true"/> : <button className="edit icon-button" aria-label={t("Opções de {0}", book.title)} onClick={() => { setError(""); setActions(book); }}><Icon name="more"/></button>}
+      {picked ? <span aria-hidden="true"/> : <button className="edit icon-button" aria-label={t("Opções de {0}", book.title)} aria-expanded={infoBook?.id === book.id}
+        onClick={() => { setError(""); setInfoId(infoBook?.id === book.id ? null : book.id); }}><Icon name="more"/></button>}
       {read ? <div className="book-progress book-finished"><Icon name="check"/>
         <span>{t("Lido")}</span>
       </div> : progress != null && <div className="book-progress">
@@ -425,7 +414,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     "Para ler": books.filter(book => statusOf(book) === "Para ler").length,
     "Lidos": books.filter(book => statusOf(book) === "Lidos").length,
   };
-  // What the book's page needs, for the sheet and for the Windows panel.
+  // What the book's page needs, over the library or as the Windows panel.
   const pageProps = (book: Book) => ({
     book, favorite: !!details[book.id]?.favorite, status: statusOf(book), progress: details[book.id]?.progress,
     collections, refreshCollections, categories, refreshCategories, onRead: () => onOpen(book), onEdit: () => onEdit(book), onNotice,
@@ -457,7 +446,7 @@ export default function Library({ books, importing, opening, status, onImport, o
     } catch (e) { setError(String(e)); return false; }
   }
   function navigate(next: Section) {
-    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showNudgeSettings(false); setFontNotice(""); setSection(next); setGroup(""); setSelected(""); search(""); setFilter("Todos"); setCategoryFilter(""); setPicked(null); drawer.current?.close();
+    showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showNudgeSettings(false); setFontNotice(""); setSection(next); setGroup(""); setSelected(""); search(""); setFilter("Todos"); setCategoryFilter(""); setPicked(null); setInfoId(null); drawer.current?.close();
   }
   // Android's back steps back toward the Biblioteca: first an open sheet or
   // menu, then a page inside Configurações, an author or a collection, then
@@ -507,13 +496,12 @@ export default function Library({ books, importing, opening, status, onImport, o
   // livro" go up to the top bar. Not over a book (Configurações from the reader).
   const sidebar = isDesktop && !onReturnToReader;
   const searchable = !showingAppearance && !showingSettings && section !== "Tempo de leitura" && !groupList;
-  // Beside the books, on a window wide enough, the page of the book chosen
-  // with a click (at first the last one opened); a double click opens it.
+  // The book's page, from its ⋮: beside the books on a window wide enough,
+  // over everything on a smaller one, also when the window changes with it open.
   const windowSize = useWindowSize();
   const listing = sidebar && searchable && !(grouping && !group);
-  const wideWindow = listing && windowSize.width >= 900;
-  const focusBook = wideWindow ? filtered.find(book => book.id === focusId) : undefined;
-  const showPanel = !!focusBook;
+  const infoBook = infoId && (listing || !sidebar) ? books.find(book => book.id === infoId) : undefined;
+  const showPanel = !!infoBook && sidebar && windowSize.width >= 900;
   function closeSubpage() {
     showAppearanceSettings(false); showFontSettings(false); showAccountSettings(false); showNudgeSettings(false); setFontNotice("");
   }
@@ -832,7 +820,7 @@ export default function Library({ books, importing, opening, status, onImport, o
             {remote.length > 0 && <div className={shelfClass}>{remote.map(card)}</div>}
           </>}
         </>}
-        {error && !actions && <p role="alert">{tm(error)}</p>}
+        {error && (!infoBook || showPanel) && <p role="alert">{tm(error)}</p>}
       </main>
       <UpdateDialog/>
       {removing && <dialog className="book-sheet book-actions" aria-label={t("Remover downloads")}
@@ -861,25 +849,8 @@ export default function Library({ books, importing, opening, status, onImport, o
           </div>
         </div>
       </dialog>}
-      {showPanel && focusBook && <BookPage key={"panel:" + focusBook.id} panel {...pageProps(focusBook)} onClose={() => setFocusId(null)}/>}
-      {actions && <BookPage key={actions.id} book={actions} favorite={!!details[actions.id]?.favorite} status={statusOf(actions)}
-        progress={details[actions.id]?.progress} collections={collections} refreshCollections={refreshCollections}
-        categories={categories} refreshCategories={refreshCategories}
-        onClose={() => setActions(null)} onRead={() => onOpen(actions)} onEdit={() => onEdit(actions)} onNotice={onNotice}
-        onFavorite={() => changeDetails(actions.id, { favorite: !details[actions.id]?.favorite })}
-        onStatus={status => changeDetails(actions.id, { status })}
-        onRemoveDownload={() => onRemoveDownload(actions)}
-        canExport={!!account && !autoExporting}
-        onExport={async () => { await onExport([actions.id]); }}
-        onDelete={async () => {
-          await onDelete(actions);
-          const localBooks = { ...loadLibrary().books };
-          delete localBooks[actions.id];
-          updateLibrary({ books: localBooks });
-          setDetails(localBooks);
-          setCollections(current => current.map(collection => ({ ...collection, books: collection.books.filter(id => id !== actions.id) })));
-          void refreshCategories().catch(() => undefined);
-        }}/>}
+      {/* Never a modal page while a book is open: the hidden library would block the reader. */}
+      {infoBook && (showPanel || handlesBack) && <BookPage key={(showPanel ? "panel:" : "page:") + infoBook.id} panel={showPanel} {...pageProps(infoBook)} onClose={() => setInfoId(null)}/>}
     </div>
   );
 }

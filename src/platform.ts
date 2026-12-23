@@ -8,6 +8,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 export const isAndroid = /Android/i.test(navigator.userAgent)
 export const isDesktop = !isAndroid
 
+/** The system asks for less motion. On Android the app always animates: there
+ * "Remove animations" and the developer options' animator scale both say this,
+ * and the phone's setting is not to change the app (pedido do Carlos,
+ * 23/12/2026). In CSS, the same: these rules start with html[data-desktop]. */
+export const reducedMotion = () => isDesktop && matchMedia('(prefers-reduced-motion: reduce)').matches
+
 /** The window's size, kept up to date as it is resized. */
 export function useWindowSize() {
   const [size, setSize] = useState({ width: innerWidth, height: innerHeight })

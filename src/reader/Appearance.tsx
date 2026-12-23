@@ -1,4 +1,6 @@
 import { type Preferences } from './engine'
+import { columnsOf, maxMargin } from './pageArea'
+import { useWindowSize } from '../platform'
 import { useState } from 'react'
 import { Choice, type Option } from '../Choice'
 import { ColorChoice } from './ColorChoice'
@@ -22,13 +24,14 @@ const alignments: Option<Preferences['alignment']>[] = [
 const adjustments = [
   ['size', t("Tamanho da fonte"), 12, 40, 1, 'px'],
   ['leading', t("Altura da linha"), 1, 2.5, 0.1, ''],
-  ['horizontalMargin', t("Margem horizontal"), 0, 64, 1, 'px'],
+  ['horizontalMargin', t("Margem horizontal"), 0, Infinity, 1, 'px'],
 ] as const
 
 export function Appearance({ value, onChange, onCreatePreset, fixed = false }: Props) {
   function change<K extends keyof Preferences>(key: K, next: Preferences[K]) {
     onChange({ ...value, [key]: next })
   }
+  const widest = maxMargin(useWindowSize().width, value)
   const userFonts = useUserFonts()
   const [fontError, setFontError] = useState('')
   const fonts = [...builtinFonts, ...userFonts.map(font => ({ value: userPrefix + font.family, label: font.family }))]
@@ -67,12 +70,13 @@ export function Appearance({ value, onChange, onCreatePreset, fixed = false }: P
       <button className="reader-margin-toggle" type="button" role="switch" aria-checked={value.hyphenation}
         onClick={() => change('hyphenation', !value.hyphenation)}>{t("Quebrar palavras")} <span aria-hidden="true"/></button>}
     </>}
-    <div className="reader-choice">{t("Layout")}<Choice label={t("Layout")} value={value.spread} options={layouts} onChange={next => change('spread', next)}/></div>
+    <div className="reader-choice">{t("Layout")}<Choice label={t("Layout")} value={columnsOf(value) === 2 ? 'always' : 'none'} disabled={value.scroll} options={layouts} onChange={next => change('spread', next)}/></div>
     <div className="reader-choice">{t("Leitura")}<Choice label={t("Leitura")} value={value.scroll ? 'scroll' : 'pages'} options={readings} onChange={next => change('scroll', next === 'scroll')}/></div>
     {!fixed && <button className="reader-margin-toggle" type="button" role="switch" aria-checked={value.margins}
       onClick={() => change('margins', !value.margins)}>{t("Margens laterais")} <span aria-hidden="true"/></button>}
-    {!fixed && adjustments.map(([key, label, min, max, step, unit]) => {
-      const current = value[key]
+    {!fixed && adjustments.map(([key, label, min, limit, step, unit]) => {
+      const max = key === 'horizontalMargin' ? widest : limit
+      const current = Math.min(max, value[key])
       const disabled = key === 'horizontalMargin' && !value.margins
       const stepValue = (direction: number) => {
         const next = Number((current + direction * step).toFixed(1))

@@ -4,6 +4,7 @@
 // ReadEra does. Positions are XPointers into that document.
 import { invoke } from '@tauri-apps/api/core'
 import type { Preferences } from './engine'
+import { columnsOf } from './pageArea'
 import { t } from "../i18n/index.ts";
 
 export type Layout = {
@@ -22,15 +23,16 @@ const nearest = (values: number[], value: number) => values.reduce((best, item) 
  * the reader's CSS-style line height is divided by that before snapping. */
 export function layoutFor(width: number, height: number, prefs: Preferences): Layout {
   const ratio = window.devicePixelRatio || 1
+  const columns = columnsOf(prefs)
   return {
     width: Math.round(width * ratio), height: Math.round(height * ratio),
     fontSize: Math.round(prefs.size * ratio),
     interline: nearest(interlines, prefs.leading / 1.25 * 100),
     family: prefs.family, ink: prefs.ink, paper: prefs.paper, align: prefs.alignment, hyphenation: prefs.hyphenation,
-    columns: prefs.spread === 'always' ? 2 : 1, scroll: prefs.scroll,
+    columns, scroll: prefs.scroll,
     // The engine applies side margins to each column; in a spread they make
     // the gap between the two pages. One column uses the page's own padding.
-    marginX: prefs.spread === 'always' ? Math.round(12 * ratio) : 0, marginY: 0,
+    marginX: columns === 2 ? Math.round(12 * ratio) : 0, marginY: 0,
   }
 }
 
