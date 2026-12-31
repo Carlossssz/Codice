@@ -203,6 +203,21 @@ internal object CoverWidgets {
                 (0 until (books?.length() ?: 0)).map { books!!.optString(it) }.filter { it in known })
         }
     }
+    /** In place of a collection's id: the widget shows any books of the
+     * library, not those of one collection (pedido do Carlos, 30/12/2026).
+     * No collection's id has a "*". */
+    const val ANY = "*"
+    private fun anyBooks(context: Context) =
+        Shelf(ANY, context.getString(R.string.widget_all_books), choices(context).map { it.id })
+    /** What Editar offers: the whole library, then each collection. */
+    fun shelves(context: Context): List<Shelf> = listOf(anyBooks(context)) + collections(context)
+    /** The collection (or the whole library) a widget shows, or null when
+     * none was chosen or it was deleted. */
+    fun chosenShelf(context: Context, widget: Int): Shelf? = when (val id = collection(context, widget)) {
+        null -> null
+        ANY -> anyBooks(context)
+        else -> collections(context).firstOrNull { it.id == id }
+    }
     /** The first three covers of a collection (null for a book without one),
      * as its tile in Coleções shows them. */
     fun fanCovers(context: Context, collection: Shelf): List<Bitmap?> =
@@ -365,7 +380,7 @@ internal object CoverWidgets {
      * collection (deleted, or none chosen yet), the blank picture that opens
      * Editar. */
     private fun renderCollection(context: Context, widget: Int) {
-        val chosen = collection(context, widget)?.let { id -> collections(context).firstOrNull { it.id == id } }
+        val chosen = chosenShelf(context, widget)
         if (chosen == null) {
             val views = RemoteViews(context.packageName, R.layout.widget_cover)
             views.setImageViewResource(R.id.book_cover, R.drawable.widget_blank)
@@ -410,7 +425,7 @@ internal object CoverWidgets {
      * one and the front one trade places. */
     fun turn(context: Context, widget: Int, left: Boolean) {
         if (!showsCollection(context, widget)) return
-        val chosen = collection(context, widget)?.let { id -> collections(context).firstOrNull { it.id == id } } ?: return
+        val chosen = chosenShelf(context, widget) ?: return
         val n = placedBooks(context, widget, chosen).size
         if (n < 2 || (!left && n < 3)) return
         val turns = prefs(context).getInt("$widget.turn", 0) + if (left) 1 else -1

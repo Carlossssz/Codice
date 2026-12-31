@@ -61,6 +61,12 @@ class WidgetConfiguration : Activity() {
     private lateinit var picksPart: LinearLayout
     private lateinit var picksGrid: LinearLayout
     private lateinit var picksPreview: ImageView
+    private lateinit var bookPart: LinearLayout
+    private lateinit var collectionPart: LinearLayout
+    private lateinit var tapPart: View
+    /** The books in the widget's three places, when they are picked from the
+     * whole library ([picking]). */
+    private var places: List<String> = emptyList()
     private val thumbnails = HashMap<String, Bitmap>()
     private val waiting = HashMap<String, MutableList<ImageView>>()
     private var contentWidth = 0
@@ -141,9 +147,9 @@ class WidgetConfiguration : Activity() {
         looks.addView(spineBox, LinearLayout.LayoutParams(-1, -2))
         val changedLook = { redraw(); drawPreviews() }
         // Below the look: the books to choose from, or, in the "collection"
-        // look, the collections.
-        val bookPart = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val collectionPart = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // look, the collections (and the books too, for the whole library).
+        bookPart = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        collectionPart = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         collectionList = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false }
         collectionScroll = android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -153,11 +159,11 @@ class WidgetConfiguration : Activity() {
         picksPart = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         picksGrid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         picksPreview = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        tapPart = tapChoice()
         val showContent = {
-            val shelf = CoverWidgets.showsCollection(this, widget)
-            bookPart.visibility = if (shelf) View.GONE else View.VISIBLE
-            collectionPart.visibility = if (shelf) View.VISIBLE else View.GONE
-            if (shelf) { showCollections(collectionList); showPicks() }
+            showParts()
+            if (CoverWidgets.showsCollection(this, widget)) { showCollections(collectionList); showPicks() }
+            else if (choices.isNotEmpty()) showBooks()
         }
         val showSpine = {
             showContent()
@@ -214,7 +220,6 @@ class WidgetConfiguration : Activity() {
         bookPart.addView(searchBox, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(16) })
         books = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bookPart.addView(books, LinearLayout.LayoutParams(-1, -2))
-        column.addView(bookPart, LinearLayout.LayoutParams(-1, -2))
         // The books of the chosen collection the widget shows, and their order.
         picksPart.addView(heading(getString(R.string.widget_collection_books)).apply { setPadding(dp(2), 0, 0, 0) },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28); bottomMargin = dp(6) })
@@ -223,9 +228,10 @@ class WidgetConfiguration : Activity() {
         picksPart.addView(picksGrid, LinearLayout.LayoutParams(-1, -2))
         // Below the looks' tray (where the collections are): what a tap
         // opens, then the chosen collection's books.
-        collectionPart.addView(tapChoice(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) })
+        collectionPart.addView(tapPart, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) })
         collectionPart.addView(picksPart, LinearLayout.LayoutParams(-1, -2))
         column.addView(collectionPart, LinearLayout.LayoutParams(-1, -2))
+        column.addView(bookPart, LinearLayout.LayoutParams(-1, -2))
         showOrder()
         showModes()
 
@@ -348,9 +354,8 @@ class WidgetConfiguration : Activity() {
     /** The "collection" look's preview: this widget's collection, or else the
      * first one with books, or else three times the cover of the others. */
     private fun fanPreview(cover: Bitmap, size: Int, style: String): Bitmap {
-        val all = CoverWidgets.collections(this)
-        val shelf = CoverWidgets.collection(this, widget)?.let { id -> all.firstOrNull { it.id == id } }
-            ?: all.firstOrNull { it.books.isNotEmpty() }
+        val shelf = CoverWidgets.chosenShelf(this, widget)
+            ?: CoverWidgets.collections(this).firstOrNull { it.books.isNotEmpty() }
         if (shelf == null) return if (style == "collection-book") CoverWidgets.bookFan(this, listOf(current ?: ""), size, size)
             else CoverWidgets.fan(listOf(cover, cover, cover), size, size)
         return CoverWidgets.collectionPicture(this, style, CoverWidgets.shownBooks(this, widget, shelf), size, size)
@@ -358,19 +363,29 @@ class WidgetConfiguration : Activity() {
 
     // ---- The collection ----------------------------------------------------------
 
-    /** The collections to choose from, each with its fan of covers, its name
-     * and how many books it has; the one the widget shows framed in gold. */
+    /** Whether the widget's three books are picked from the whole library. */
+    private fun picking() = CoverWidgets.showsCollection(this, widget) && CoverWidgets.collection(this, widget) == CoverWidgets.ANY
+
+    /** The parts below the look: the library's books for one book or for
+     * [picking], and the collection's (without its tap for [picking], where
+     * there is no collection to open). */
+    private fun showParts() {
+        val shelf = CoverWidgets.showsCollection(this, widget)
+        bookPart.visibility = if (!shelf || picking()) View.VISIBLE else View.GONE
+        collectionPart.visibility = if (shelf) View.VISIBLE else View.GONE
+        tapPart.visibility = if (picking()) View.GONE else View.VISIBLE
+    }
+
+    /** The whole library, then the collections to choose from, each with
+     * its fan of covers, its name and how many books it has; the one the
+     * widget shows framed in gold. */
     private fun showCollections(into: LinearLayout) {
         val keep = collectionScroll.scrollX
         CoverWidgets.worker.execute {
-            val list = try { CoverWidgets.collections(this) } catch (e: Exception) { fail(e); return@execute }
+            val list = try { CoverWidgets.shelves(this) } catch (e: Exception) { fail(e); return@execute }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 into.removeAllViews()
-                if (list.isEmpty()) {
-                    into.addView(text(getString(R.string.widget_no_collections), 15, muted).apply { setPadding(dp(2), dp(4), 0, dp(4)) })
-                    return@runOnUiThread
-                }
                 val chosen = CoverWidgets.collection(this, widget)
                 // Tiles as the looks': the fan in a framed square, the name
                 // and the count below; the chosen one in gold.
@@ -428,15 +443,19 @@ class WidgetConfiguration : Activity() {
                 if (!CoverWidgets.showsCollection(this, widget)) CoverWidgets.setStyle(this, widget, "collection")
                 if (CoverWidgets.collection(this, widget) != shelf.id || CoverWidgets.collectionBooks(this, widget) == null) {
                     // A new collection starts with none chosen: the books are
-                    // picked below, or drawn at random on leaving.
+                    // picked below, or drawn at random on leaving. Going from
+                    // a collection to the whole library keeps its books.
+                    val kept = if (shelf.id != CoverWidgets.ANY) emptyList()
+                        else CoverWidgets.chosenShelf(this, widget)?.let { CoverWidgets.shownBooks(this, widget, it) } ?: emptyList()
                     CoverWidgets.bindCollection(this, widget, shelf.id)
-                    CoverWidgets.setCollectionBooks(this, widget, emptyList())
+                    CoverWidgets.setCollectionBooks(this, widget, kept)
                 }
                 CoverWidgets.render(this, widget)
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget))
                     cancel.text = getString(R.string.widget_close)
+                    showParts()
                     showCollections(collectionList)
                     showPicks()
                     scroller.post { scroller.smoothScrollTo(0, (picksPart.parent as View).top + picksPart.top - dp(8)) }
@@ -453,8 +472,7 @@ class WidgetConfiguration : Activity() {
     private fun leave() {
         wheel?.let { it(); return }
         CoverWidgets.worker.execute {
-            val id = if (CoverWidgets.showsCollection(this, widget)) CoverWidgets.collection(this, widget) else null
-            val shelf = id?.let { chosen -> CoverWidgets.collections(this).firstOrNull { it.id == chosen } }
+            val shelf = if (CoverWidgets.showsCollection(this, widget)) CoverWidgets.chosenShelf(this, widget) else null
             val shown = shelf?.let { CoverWidgets.shownBooks(this, widget, it) } ?: emptyList()
             val needed = minOf(3, shelf?.books?.size ?: 0)
             runOnUiThread {
@@ -486,12 +504,13 @@ class WidgetConfiguration : Activity() {
     /** The chosen collection's books, as covers: those the widget shows carry
      * their place, 1 in front, 2 behind to the left, 3 behind to the right.
      * A tap adds a book at the next place or takes it out; with three, a new
-     * one takes the third place. */
+     * one takes the third place. For the whole library, the covers are those
+     * of [showBooks], with its search and order. */
     private fun showPicks() {
         CoverWidgets.worker.execute {
-            val id = CoverWidgets.collection(this, widget)
-            val shelf = id?.let { chosen -> CoverWidgets.collections(this).firstOrNull { it.id == chosen } }
-            val titles = shelf?.books?.associateWith { CoverWidgets.title(this, it) } ?: emptyMap()
+            val shelf = CoverWidgets.chosenShelf(this, widget)
+            val any = shelf?.id == CoverWidgets.ANY
+            val titles = if (shelf == null || any) emptyMap() else shelf.books.associateWith { CoverWidgets.title(this, it) }
             val shown = shelf?.let { CoverWidgets.shownBooks(this, widget, it) } ?: emptyList()
             val preview = shelf?.let {
                 CoverWidgets.collectionPicture(this, CoverWidgets.style(this, widget), shown, contentWidth, dp(190))
@@ -502,27 +521,35 @@ class WidgetConfiguration : Activity() {
                 if (shelf == null || shelf.books.isEmpty()) { picksPart.visibility = View.GONE; return@runOnUiThread }
                 picksPart.visibility = View.VISIBLE
                 picksPreview.setImageBitmap(preview)
+                if (any) {
+                    places = shown
+                    if (picking() && choices.isNotEmpty()) showBooks()
+                    return@runOnUiThread
+                }
                 val columns = 3
                 val gap = dp(10)
                 val cell = (contentWidth - gap * (columns - 1)) / columns
                 shelf.books.chunked(columns).forEach { group ->
                     val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                     group.forEachIndexed { i, book ->
-                        row.addView(pickCell(book, titles[book] ?: "", shown.indexOf(book), cell) { place ->
-                            // The book goes to that place, replacing the one
-                            // there; its own place again takes it out.
-                            val next = MutableList(3) { shown.getOrElse(it) { "" } }
-                            if (next[place] == book) next[place] = ""
-                            else { next.replaceAll { if (it == book) "" else it }; next[place] = book }
-                            CoverWidgets.setCollectionBooks(this, widget, next)
-                            CoverWidgets.worker.execute { CoverWidgets.updateSafely(this, widget) }
-                            showPicks()
-                        }, LinearLayout.LayoutParams(cell, -2).apply { if (i > 0) marginStart = gap })
+                        row.addView(pickCell(book, titles[book] ?: "", shown.indexOf(book), cell) { place -> putBook(book, place, shown) },
+                            LinearLayout.LayoutParams(cell, -2).apply { if (i > 0) marginStart = gap })
                     }
                     picksGrid.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(14) })
                 }
             }
         }
+    }
+
+    /** The book goes to that place, replacing the one there; its own place
+     * again takes it out. */
+    private fun putBook(book: String, place: Int, shown: List<String>) {
+        val next = MutableList(3) { shown.getOrElse(it) { "" } }
+        if (next[place] == book) next[place] = ""
+        else { next.replaceAll { if (it == book) "" else it }; next[place] = book }
+        CoverWidgets.setCollectionBooks(this, widget, next)
+        CoverWidgets.worker.execute { CoverWidgets.updateSafely(this, widget) }
+        showPicks()
     }
 
     /** The places wheel open over a cover, if any. */
@@ -561,7 +588,7 @@ class WidgetConfiguration : Activity() {
      * the top, 3 to the right, as they stand in the fan. The book's own place
      * is filled in gold. The rest of the screen dims, the cover stays lit;
      * a tap outside closes it. */
-    private fun openWheel(frame: FrameLayout, place: Int, choose: (Int) -> Unit) {
+    private fun openWheel(frame: View, place: Int, choose: (Int) -> Unit) {
         wheel?.invoke()
         val root = findViewById<FrameLayout>(android.R.id.content)
         val at = IntArray(2).also { frame.getLocationInWindow(it) }
@@ -657,11 +684,8 @@ class WidgetConfiguration : Activity() {
             if (bitmap != null) runOnUiThread { thumbnails[book] = bitmap; cover.setImageBitmap(bitmap) }
         }
         frame.addView(cover, FrameLayout.LayoutParams(-1, (inner * 1.5f).toInt()))
-        if (chosen) frame.addView(text((place + 1).toString(), 15, Color.rgb(36, 26, 13)).apply {
-            gravity = Gravity.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            background = rounded(gold, dp(14).toFloat(), null)
-        }, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END).apply { topMargin = dp(6); marginEnd = dp(6) })
+        if (chosen) frame.addView(placeBadge(place), FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END)
+            .apply { topMargin = dp(6); marginEnd = dp(6) })
         cell.addView(frame, LinearLayout.LayoutParams(-1, -2))
         cell.addView(text(title, 13, if (chosen) gold else ink).apply {
             maxLines = 2
@@ -674,6 +698,13 @@ class WidgetConfiguration : Activity() {
         cell.foreground = RippleDrawable(ColorStateList.valueOf(0x33E5B66E), null, rounded(Color.WHITE, dp(12).toFloat(), null))
         cell.setOnClickListener { openWheel(frame, place, choose) }
         return cell
+    }
+
+    /** The number of the place a book has in the widget. */
+    private fun placeBadge(place: Int) = text((place + 1).toString(), 15, Color.rgb(36, 26, 13)).apply {
+        gravity = Gravity.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+        background = rounded(gold, dp(14).toFloat(), null)
     }
 
     // ---- The ribbon and the corners --------------------------------------------
@@ -913,7 +944,7 @@ class WidgetConfiguration : Activity() {
             setPadding(dp(46), 0, dp(16), 0)
             // Typing, the search goes to the top so the books found show below it.
             setOnFocusChangeListener { _, focused ->
-                if (focused) scroller.postDelayed({ scroller.smoothScrollTo(0, searchBox.top - dp(8)) }, 300)
+                if (focused) scroller.postDelayed({ scroller.smoothScrollTo(0, bookPart.top + searchBox.top - dp(8)) }, 300)
             }
             setOnEditorActionListener { view, _, _ ->
                 (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(view.windowToken, 0)
@@ -930,7 +961,7 @@ class WidgetConfiguration : Activity() {
                     // Room below the search, so it can stay at the top with few books.
                     books.minimumHeight = if (query.isEmpty()) 0 else scroller.height
                     showBooks()
-                    scroller.post { scroller.scrollTo(0, searchBox.top - dp(8)) }
+                    scroller.post { scroller.scrollTo(0, bookPart.top + searchBox.top - dp(8)) }
                 }
             })
         }
@@ -983,7 +1014,8 @@ class WidgetConfiguration : Activity() {
     }
 
     private fun gridCell(book: CoverWidgets.Choice, width: Int, columns: Int): View {
-        val chosen = book.id == current
+        val place = if (picking()) places.indexOf(book.id) else -1
+        val chosen = if (picking()) place >= 0 else book.id == current
         val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val frame = FrameLayout(this).apply {
             // The book the widget shows has a gold frame around its cover.
@@ -992,7 +1024,10 @@ class WidgetConfiguration : Activity() {
             background = if (chosen) rounded(Color.TRANSPARENT, dp(12).toFloat(), gold, dp(2)) else null
         }
         val inner = width - (if (chosen) dp(6) else 0)
-        frame.addView(coverView(book, dp(9).toFloat()), FrameLayout.LayoutParams(-1, (inner * 1.5f).toInt()))
+        frame.addView(coverView(book, dp(9).toFloat()).apply { if (picking() && !chosen) alpha = 0.75f },
+            FrameLayout.LayoutParams(-1, (inner * 1.5f).toInt()))
+        if (place >= 0) frame.addView(placeBadge(place), FrameLayout.LayoutParams(dp(28), dp(28), Gravity.TOP or Gravity.END)
+            .apply { topMargin = dp(6); marginEnd = dp(6) })
         cell.addView(frame, LinearLayout.LayoutParams(-1, -2))
         cell.addView(text(book.title, if (columns == 3) 13 else 15, if (chosen) gold else ink).apply {
             maxLines = 2
@@ -1007,12 +1042,17 @@ class WidgetConfiguration : Activity() {
         })
         cell.isFocusable = true
         cell.foreground = RippleDrawable(ColorStateList.valueOf(0x33E5B66E), null, rounded(Color.WHITE, dp(12).toFloat(), null))
-        cell.setOnClickListener { pick(book) }
+        if (place >= 0) cell.contentDescription = "${book.title}, ${place + 1}"
+        cell.setOnClickListener {
+            if (picking()) openWheel(frame, place) { putBook(book.id, it, places) } else pick(book)
+        }
         return cell
     }
 
     private fun listRow(book: CoverWidgets.Choice): View {
-        val chosen = book.id == current
+        val place = if (picking()) places.indexOf(book.id) else -1
+        val chosen = if (picking()) place >= 0 else book.id == current
+        val cover = coverView(book, dp(6).toFloat())
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1020,9 +1060,12 @@ class WidgetConfiguration : Activity() {
             val surface = rounded(card, dp(14).toFloat(), if (chosen) gold else line, if (chosen) dp(2) else dp(1))
             background = RippleDrawable(ColorStateList.valueOf(0x33E5B66E), surface, null)
             isFocusable = true
-            setOnClickListener { pick(book) }
+            if (place >= 0) contentDescription = "${book.title}, ${place + 1}"
+            setOnClickListener {
+                if (picking()) openWheel(cover, place) { putBook(book.id, it, places) } else pick(book)
+            }
         }
-        row.addView(coverView(book, dp(6).toFloat()), LinearLayout.LayoutParams(dp(52), dp(78)))
+        row.addView(cover, LinearLayout.LayoutParams(dp(52), dp(78)))
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
         texts.addView(text(book.title, 16, if (chosen) gold else ink).apply {
             maxLines = 2
@@ -1035,6 +1078,7 @@ class WidgetConfiguration : Activity() {
             setPadding(0, dp(3), 0, 0)
         })
         row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        if (place >= 0) row.addView(placeBadge(place), LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginStart = dp(10) })
         return row
     }
 

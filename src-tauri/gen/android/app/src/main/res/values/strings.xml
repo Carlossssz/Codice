@@ -60,14 +60,14 @@
     <string name="quote_empty">You don’t have quotes yet. Highlight a passage in a book and it shows up here.</string>
     <string name="widget_collection_missing_title">Books missing</string>
     <plurals name="widget_collection_missing">
-        <item quantity="one">Select the collection’s book before leaving.</item>
-        <item quantity="other">Select the collection’s %d books before leaving.</item>
+        <item quantity="one">Select the widget’s book before leaving.</item>
+        <item quantity="other">Select the widget’s %d books before leaving.</item>
     </plurals>
     <string name="widget_collection_pick">Choose</string>
     <string name="widget_collection_random">Pick at random and leave</string>
     <string name="widget_collection_order">Tap a book and choose its place: 1 goes in front, 2 behind on the left and 3 behind on the right. Choosing the place it’s already in takes the book out.</string>
     <string name="widget_collection_place">Place %d</string>
-    <string name="widget_no_collections">No collections yet. Create one in the Collections section of the app.</string>
+    <string name="widget_all_books">All books</string>
     <plurals name="widget_collection_count">
         <item quantity="one">%d book</item>
         <item quantity="other">%d books</item>

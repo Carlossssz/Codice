@@ -28,6 +28,39 @@ const readerViewport = new EventTarget()
 export const googleReplies = new EventTarget()
 /** Replies of the translator on the phone (translate.ts). */
 export const translateReplies = new EventTarget()
+const pictureReplies = new EventTarget()
+let pictureRequest = 0
+
+/** Whether Android can be asked to open a picture the WebView can't. */
+export const picturesAvailable = () => !!window.FolioWidget
+
+/** Android opens the picture (HEIC and others) and gives it back as a JPEG
+ * (Pictures.kt); null if it can't either. Both texts are base64. */
+export function convertPicture(data: string): Promise<string | null> {
+  const port = window.FolioWidget
+  if (!port) return Promise.resolve(null)
+  const request = ++pictureRequest
+  return new Promise(resolve => {
+    const done = (result: string | null) => {
+      window.clearTimeout(timer)
+      pictureReplies.removeEventListener('reply', receive)
+      resolve(result)
+    }
+    const receive = (event: Event) => {
+      const reply = (event as CustomEvent<{ request: number; ok: boolean; data?: string }>).detail
+      if (reply.request === request) done(reply.ok && reply.data ? reply.data : null)
+    }
+    const timer = window.setTimeout(() => done(null), 30_000)
+    pictureReplies.addEventListener('reply', receive)
+    port.postMessage(JSON.stringify({ kind: 'picture', request, data }))
+  })
+}
+
+function receivePicture(reply: { kind?: string; request?: number } | null) {
+  if (reply?.kind !== 'picture' || !Number.isSafeInteger(reply.request)) return false
+  pictureReplies.dispatchEvent(new CustomEvent('reply', { detail: reply }))
+  return true
+}
 
 export function fullscreenViewport(): Promise<{ width: number; height: number } | null> {
   if (!window.FolioWidget) return Promise.resolve(/Android/i.test(navigator.userAgent) ? null : { width: innerWidth, height: innerHeight })
@@ -51,14 +84,15 @@ export function listenForReaderTouches(touch: (event: ReaderTouch) => void) {
   return () => readerTouches.removeEventListener('touch', listener)
 }
 
-/** Before a profile opens (the list of profiles), only Google's replies are
- * heard. No "ready": books sent to the app wait for the library. */
+/** Before a profile opens (the list of profiles), only Google's replies and
+ * the pictures Android converts are heard. No "ready": books sent to the app wait for the library. */
 export function listenForGoogle() {
   const port = window.FolioWidget
   if (!port) return
   port.onmessage = ({ data }) => {
     let request
     try { request = JSON.parse(data) } catch { return }
+    if (receivePicture(request)) return
     if (request?.kind === 'google' && Number.isSafeInteger(request.request)) {
       googleReplies.dispatchEvent(new CustomEvent('reply', { detail: request }))
     }
@@ -85,6 +119,7 @@ export function listenForAndroidRead(open: (request: ReadRequest) => void) {
     if (/^[a-f0-9]{64}$/.test(data)) { open({ kind: 'book', id: data }); return }
     let request
     try { request = JSON.parse(data) } catch { return }
+    if (receivePicture(request)) return
     if (request?.kind === 'reader-viewport') {
       const width = Math.round(request.width / devicePixelRatio)
       const height = Math.round(request.height / devicePixelRatio)

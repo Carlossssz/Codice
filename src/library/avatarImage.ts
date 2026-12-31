@@ -2,21 +2,67 @@
 // square the person framed and made small, since it travels to every device of
 // the account in the list of profiles (src-tauri/src/profiles.rs).
 import { encodeGif, type GifFrame } from './gif'
+import { convertPicture, picturesAvailable } from './android'
 import { t } from "../i18n/index.ts";
 
 /** The part of the picture kept, in its own pixels. */
 export type Crop = { x: number; y: number; side: number }
-export type Picture = { file: File; url: string; width: number; height: number; animated: boolean }
+export type Picture = { file: Blob; url: string; width: number; height: number; animated: boolean }
 
 /** Largest GIF kept, as text (Rust refuses more). */
 const GIF_LIMIT = 600_000
 const BACKGROUND = '#1b1916'
 const FRAME_LIMIT = 120
+/** Largest file handed to Android to convert, held in memory as text. */
+const CONVERT_LIMIT = 40 * 1024 * 1024
+
+/** The file's bytes, asked for twice: a photo that is only in the cloud, or
+ * whose app was still waking up, may fail the first time. */
+async function readFile(file: File): Promise<Blob> {
+  for (let attempt = 0; ; attempt++) {
+    try { return new Blob([await file.arrayBuffer()], { type: file.type }) }
+    catch {
+      if (attempt) throw new Error(t("Não foi possível ler esta foto. Se ela estiver só na nuvem, baixe-a no aparelho e tente de novo."))
+      await new Promise(resolve => setTimeout(resolve, 600))
+    }
+  }
+}
+
+const base64 = (blob: Blob) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader()
+  reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '')
+  reader.onerror = () => reject(reader.error)
+  reader.readAsDataURL(blob)
+})
+
+/** "HEIC", from the type Android gives or the file's name. */
+const formatOf = (file: File) => (file.type.split('/')[1] || file.name.split('.').pop() || '?').toUpperCase()
+
+/** What the WebView can't open (HEIC: it has no decoder for it), opened by
+ * Android and given back as a JPEG. */
+async function converted(file: File, bytes: Blob): Promise<Blob> {
+  const unsupported = () => new Error(t("Este aparelho não consegue abrir esta imagem ({0}). Escolha outra ou use um print dela.", formatOf(file)))
+  if (!picturesAvailable() || bytes.size > CONVERT_LIMIT) throw unsupported()
+  const jpeg = await convertPicture(await base64(bytes))
+  if (!jpeg) throw unsupported()
+  return new Blob([Uint8Array.from(atob(jpeg), letter => letter.charCodeAt(0))], { type: 'image/jpeg' })
+}
 
 export async function openPicture(file: File): Promise<Picture> {
   if (!file.type.startsWith('image/')) throw new Error(t("Escolha uma foto ou um GIF."))
-  const bitmap = await createImageBitmap(file).catch(() => { throw new Error(t("Não foi possível abrir esta imagem.")) })
-  const picture = { file, url: URL.createObjectURL(file), width: bitmap.width, height: bitmap.height, animated: file.type === 'image/gif' }
+  let source: Blob = file
+  let bitmap = await createImageBitmap(file).catch(() => null)
+  if (!bitmap) {
+    // Either the file could not be read or its format is unknown: read again
+    // tells which, and may be all it takes.
+    source = await readFile(file)
+    bitmap = await createImageBitmap(source).catch(() => null)
+  }
+  if (!bitmap) {
+    source = await converted(file, source)
+    bitmap = await createImageBitmap(source).catch(() => { throw new Error(t("Não foi possível abrir esta imagem.")) })
+  }
+  const picture = { file: source, url: URL.createObjectURL(source), width: bitmap.width, height: bitmap.height, animated: source.type === 'image/gif' }
   bitmap.close()
   return picture
 }

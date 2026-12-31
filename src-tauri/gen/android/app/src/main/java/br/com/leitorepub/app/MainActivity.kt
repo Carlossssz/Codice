@@ -33,6 +33,7 @@ class MainActivity : TauriActivity() {
   private val bookFiles by lazy { BookFiles(this) { message -> channel?.postMessage(message) } }
   private val updater by lazy { AppUpdater(this) { message -> channel?.postMessage(message) } }
   private val translator by lazy { Translator(this) { message -> channel?.postMessage(message) } }
+  private val pictures by lazy { Pictures(this) { message -> channel?.postMessage(message) } }
 
   // WebView consumes selection-handle touches before its documents receive pointer events.
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -136,9 +137,10 @@ class MainActivity : TauriActivity() {
         if (CoverWidgets.showsCollection(this, widget)) {
           // A collection's widget opens the collection in the app or, if so
           // chosen in Editar, the book in front (after the widget turned).
+          // With books of the whole library, always the book in front.
           val id = CoverWidgets.collection(this, widget)
-          val front = if (CoverWidgets.collectionTap(this, widget) != "book") null
-            else CoverWidgets.collections(this).firstOrNull { it.id == id }
+          val front = if (id != CoverWidgets.ANY && CoverWidgets.collectionTap(this, widget) != "book") null
+            else CoverWidgets.chosenShelf(this, widget)
               ?.let { shelf -> CoverWidgets.placedBooks(this, widget, shelf).firstOrNull { it.isNotEmpty() } }
           if (front != null) queueRead(front)
           else id?.takeIf { Regex("^[A-Za-z0-9_-]{1,80}$").matches(it) }
@@ -224,6 +226,7 @@ class MainActivity : TauriActivity() {
           if (request?.optString("kind") == "update") { channel = reply; updater.handle(request) }
           if (request?.optString("kind") == "book-file") { channel = reply; bookFiles.handle(request) }
           if (request?.optString("kind") == "translate") { channel = reply; translator.handle(request) }
+          if (request?.optString("kind") == "picture") { channel = reply; pictures.handle(request) }
         }
       }
     }

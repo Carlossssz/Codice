@@ -510,6 +510,8 @@ const T = [
   ["Não foi possível usar o arquivo do livro.", "Couldn’t use the book’s file.", "No se pudo usar el archivo del libro."],
   ["Escolha uma foto ou um GIF.", "Choose a photo or a GIF.", "Elige una foto o un GIF."],
   ["Não foi possível abrir esta imagem.", "Couldn’t open this image.", "No se pudo abrir esta imagen."],
+  ["Não foi possível ler esta foto. Se ela estiver só na nuvem, baixe-a no aparelho e tente de novo.", "Couldn’t read this photo. If it’s only in the cloud, download it to the device and try again.", "No se pudo leer esta foto. Si está solo en la nube, descárgala en el dispositivo e inténtalo de nuevo."],
+  ["Este aparelho não consegue abrir esta imagem ({0}). Escolha outra ou use um print dela.", "This device can’t open this image ({0}). Choose another one or use a screenshot of it.", "Este dispositivo no puede abrir esta imagen ({0}). Elige otra o usa una captura de pantalla."],
   ["Este aparelho não consegue recortar GIFs.", "This device can’t crop GIFs.", "Este dispositivo no puede recortar GIF."],
   ["Este GIF é longo demais. Escolha um mais curto.", "This GIF is too long. Choose a shorter one.", "Este GIF es demasiado largo. Elige uno más corto."],
   ["Não foi possível ler o arquivo.", "Couldn’t read the file.", "No se pudo leer el archivo."],

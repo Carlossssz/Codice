@@ -60,14 +60,14 @@
     <string name="quote_empty">Todavía no tienes citas. Marca un fragmento en un libro y aparece aquí.</string>
     <string name="widget_collection_missing_title">Faltan libros</string>
     <plurals name="widget_collection_missing">
-        <item quantity="one">Selecciona el libro de la colección antes de salir.</item>
-        <item quantity="other">Selecciona los %d libros de la colección antes de salir.</item>
+        <item quantity="one">Selecciona el libro del widget antes de salir.</item>
+        <item quantity="other">Selecciona los %d libros del widget antes de salir.</item>
     </plurals>
     <string name="widget_collection_pick">Elegir</string>
     <string name="widget_collection_random">Sortear y salir</string>
     <string name="widget_collection_order">Toca un libro y elige la posición: el 1 va delante, el 2 detrás a la izquierda y el 3 detrás a la derecha. Elegir la posición en la que ya está quita el libro.</string>
     <string name="widget_collection_place">Posición %d</string>
-    <string name="widget_no_collections">Todavía no hay colecciones. Crea una en la sección Colecciones de la app.</string>
+    <string name="widget_all_books">Todos los libros</string>
     <plurals name="widget_collection_count">
         <item quantity="one">%d libro</item>
         <item quantity="many">%d libros</item>
