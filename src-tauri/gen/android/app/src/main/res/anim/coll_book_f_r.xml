@@ -6,6 +6,6 @@
         android:duration="420" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
     <scale android:fromXScale="0.92" android:toXScale="1" android:fromYScale="0.92" android:toYScale="1"
         android:pivotX="50.000%" android:pivotY="50.000%" android:duration="420" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
-    <translate android:fromXDelta="22.080%" android:toXDelta="0"
+    <translate android:fromXDelta="21.390%" android:toXDelta="0"
         android:duration="420" android:interpolator="@android:anim/accelerate_decelerate_interpolator" />
 </set>

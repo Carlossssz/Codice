@@ -329,6 +329,10 @@ html[data-desktop] :is(.reader-toolbar,.reader-footer) { inset-inline:max(clamp(
 .ribbon-menu .ribbon-item:hover:not(:disabled) { background:#2a241d; }
 .ribbon-menu .ribbon-item:disabled { opacity:.4; cursor:default; }
 .ribbon-check { display:inline-block; width:22px; text-align:center; color:#f0c47f; }
+.ribbon-menu .ribbon-switch { display:flex; align-items:center; justify-content:space-between; gap:20px; padding-left:32px; }
+.ribbon-switch span { display:flex; align-items:center; flex:none; width:33px; height:20px; border-radius:20px; background:#45413c; padding:2px; }
+.ribbon-switch span::after { content:''; width:16px; height:16px; border-radius:50%; background:#f5eee2; }
+.ribbon-switch[aria-checked=true] span { justify-content:flex-end; background:#b87932; }
 .ribbon-menu-icons { display:flex; gap:2px; padding:2px 8px; }
 .ribbon-menu-icons button {
   display:grid; place-items:center; width:34px; height:32px; padding:0;

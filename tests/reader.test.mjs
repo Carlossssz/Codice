@@ -2,7 +2,9 @@
 // bridge (tests/era-bridge.mjs). Set CODICE_ERAEPUB to an engine built for
 // this machine; without it the tests are skipped.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
+import JSZip from 'jszip'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
 import { createBridge, engineAvailable, eraBridgePlugin } from './era-bridge.mjs'
@@ -200,8 +202,14 @@ for (const spread of ['none', 'always']) {
       const single = await saved(page, name)
       await tapPage(page)
       await page.getByRole('button', { name: 'Aparência' }).click()
+      // From the scroll, two pages go back to turning sideways.
+      const reading = page.getByRole('button', { name: 'Leitura', exact: true })
+      await reading.click()
+      await page.getByRole('button', { name: 'Rolar para baixo' }).click()
+      await page.locator('.reader-scroll').waitFor()
       await page.getByRole('button', { name: 'Layout', exact: true }).click()
       await page.getByRole('button', { name: 'Duas páginas' }).click()
+      await reading.getByText('Virar para o lado').waitFor()
       await page.getByRole('button', { name: 'Fechar aparência' }).click()
       // Two columns are a new pagination; wait until it is in place.
       await page.waitForFunction(([key, hash]) => JSON.parse(localStorage.getItem(key)).configHash !== hash, [name, single.configHash])
@@ -255,6 +263,13 @@ test('No Windows as barras só abrem com clique, e a página única e a rolagem 
   await margin.fill('25')
   await margin.press('Enter')
   await settles('.reader-host', [465, 670])
+  // The side margins are a switch in the menu, which stays open.
+  const sides = page.getByRole('menuitemcheckbox', { name: 'Margens laterais' })
+  await sides.click()
+  await settles('.reader-host', [440, 720])
+  assert.equal(await sides.getAttribute('aria-checked'), 'false')
+  await sides.click()
+  await settles('.reader-host', [465, 670])
   const layout = async name => {
     await page.locator('.ribbon-menu-button[aria-label="Página"]').click()
     await page.getByRole('menuitemcheckbox', { name }).click()
@@ -264,9 +279,16 @@ test('No Windows as barras só abrem com clique, e a página única e a rolagem 
   await layout('Rolar para baixo')
   await settles('.reader-scroll-page', [465, 670])
   await page.locator('.reader-opening').waitFor({ state: 'hidden' })
+  // Two pages leave the scroll and turn sideways.
+  await layout('Duas páginas')
+  await settles('.reader-host', [25, 1550])
+  await page.locator('.reader-scroll').waitFor({ state: 'detached', timeout: 5000 })
   await page.locator('.ribbon-menu-button[aria-label="Página"]').click()
-  assert.equal(await page.getByRole('menuitemcheckbox', { name: 'Duas páginas' }).isDisabled(), true)
+  assert.equal(await page.getByRole('menuitemcheckbox', { name: 'Virar para o lado' }).getAttribute('aria-checked'), 'true')
   await page.keyboard.press('Escape')
+  await layout('Rolar para baixo')
+  await settles('.reader-scroll-page', [465, 670])
+  await page.locator('.reader-opening').waitFor({ state: 'hidden' })
   // The wheel also scrolls with the mouse beside the page.
   await page.mouse.move(100, 500)
   await page.mouse.wheel(0, 500)
@@ -275,4 +297,30 @@ test('No Windows as barras só abrem com clique, e a página única e a rolagem 
   await page.setViewportSize({ width: 600, height: 800 })
   await settles('.reader-scroll-page', [25, 550])
   assert.deepEqual(errors, [])
+})
+
+test('A fonte escolhida vale também num livro com fonte embutida', { skip }, async t => {
+  const plain = await makeEpub(3)
+  const zip = await JSZip.loadAsync(plain)
+  zip.file('OPS/book.ttf', readFileSync(new URL('../src-tauri/fonts/Gelasio-BoldItalic.ttf', import.meta.url)))
+  zip.file('OPS/book.css', '@font-face { font-family: "Do Livro"; src: url(book.ttf) } .corpo { font-family: "Do Livro"; }')
+  const opf = await zip.file('OPS/book.opf').async('string')
+  zip.file('OPS/book.opf', opf.replace('<manifest>', '<manifest><item id="css" href="book.css" media-type="text/css"/><item id="ttf" href="book.ttf" media-type="application/x-font-ttf"/>'))
+  for (const i of [0, 1, 2]) {
+    const chapter = await zip.file(`OPS/ch${i}.xhtml`).async('string')
+    zip.file(`OPS/ch${i}.xhtml`, chapter.replace('</head>', '<link rel="stylesheet" type="text/css" href="book.css"/></head>').replaceAll('<p>', '<p class="corpo">'))
+  }
+  const engine = createBridge()
+  t.after(() => engine.close())
+  engine.addBook('sem', plain)
+  engine.addBook('com', await zip.generateAsync({ type: 'nodebuffer' }))
+  const layout = { width: 480, height: 620, fontSize: 16, interline: 100, family: 'serif', hyphenation: false, columns: 1, ink: '#000000', paper: '#ffffff', marginX: 20, marginY: 12, scroll: false }
+  for (const align of ['original', 'left']) {
+    const pages = []
+    for (const bookId of ['sem', 'com']) {
+      await engine.handle('era_open', { bookId, layout: { ...layout, align } })
+      pages.push(await engine.handle('era_render', { page: 1 }))
+    }
+    assert.ok(pages[0].equals(pages[1]), align)
+  }
 })

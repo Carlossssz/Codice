@@ -6,7 +6,7 @@ A engenharia reversa do ReadEra (APK 26.11.06) mostrou que o aplicativo lê EPUB
 
 - O motor roda em processo separado e se comunica por FIFOs, como no ReadEra. Uma falha dentro dele não derruba o aplicativo, e o cliente reinicia o motor e repete o pedido.
 - A paginação é global: o livro inteiro forma um único documento, e a contagem de páginas vale para o livro todo, sem medir capítulo por capítulo.
-- As preferências viram a configuração do motor. A altura da linha é dividida por 1,25, a altura natural das fontes usadas, e arredondada para os valores que o motor aceita (80% a 200%). Escolher um alinhamento diferente do original descarta o CSS do livro e mantém suas fontes, como faz o ReadEra. Duas páginas usam o modo de duas colunas do motor.
+- As preferências viram a configuração do motor. A altura da linha é dividida por 1,25, a altura natural das fontes usadas, e arredondada para os valores que o motor aceita (80% a 200%). Escolher um alinhamento diferente do original descarta o CSS do livro. As fontes embutidas não são usadas: a escolhida no app vale sempre, porque a do livro passava por cima dela e às vezes vem incompleta (letras viravam caixas). Duas páginas usam o modo de duas colunas do motor.
 - Georgia não existe no Android. A fonte Gelasio (OFL), que tem as mesmas métricas, vem embutida no aplicativo. As outras famílias usam as fontes do sistema.
 - A opção de espaçamento entre letras foi removida.
 - Posições e citações salvas como CFI pelo leitor anterior são convertidas na primeira abertura. A posição é obtida pela proporção do texto antes do CFI, e cada citação é encontrada de novo pelo seu texto.

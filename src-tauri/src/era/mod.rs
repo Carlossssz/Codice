@@ -138,7 +138,9 @@ impl Layout {
             // the same pages.
             (CRE_EMBEDDED_STYLES, "0".into()),
             (CRE_EMBEDDED_FONTS, "1".into()),
-            (ERA_EMBEDDED_STYLES, if original { "4" } else { "2" }.into()),
+            // Without the book's font families (4 and 2 have them), so the font
+            // the reader chose is always the one on the page (pedido do Carlos).
+            (ERA_EMBEDDED_STYLES, if original { "3" } else { "1" }.into()),
             (ERA_INDENT_MARGIN_OVERRIDE, "0".into()),
             (ERA_TEXT_INDENT, "1".into()),
             (ERA_PARAGRAPH_MARGIN, "0".into()),

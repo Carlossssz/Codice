@@ -53,6 +53,7 @@ O EraPDF fala o mesmo protocolo do EraEPUB, com os comandos de página fixa (`PA
 - `compat/windows/ore_win.h` é incluído antes de cada fonte C++: inclui o `<windows.h>` uma vez, tira a macro `ERROR` (que colide com `CRLog::ERROR`) e define `fdatasync` e `nice`. `StSocket_win.cpp` substitui os sockets Unix (o Códice sempre manda o caminho do livro), `sys/mman.h` lê o arquivo inteiro e `dlfcn.h` é vazio.
 - `QT_GL=1`: o código do CoolReader para Windows desenha em bitmaps GDI, de baixo para cima. Essa definição só controla esse código e faz o motor usar memória comum, de cima para baixo, como no Android.
 - `patches/0002-windows-file-stream.patch`: abrir arquivo por descritor no Windows (o ReadEra só escreveu a versão POSIX). O script aplica o patch se as fontes descompactadas ainda não o tiverem.
+- `patches/0003-windows-light-hinting.patch`: no Windows, letras com o ajuste leve do FreeType (só na vertical) em vez das instruções de cada fonte, que deformam as letras em telas de baixa densidade. Aplicado do mesmo jeito.
 
 ## Licenças
 

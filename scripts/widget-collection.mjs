@@ -2,9 +2,9 @@
 // (res/anim/coll_*.xml e res/layout/widget_collection_*.xml).
 // Uso: node scripts/widget-collection.mjs
 //
-// As posições saem das medidas de CoverWidgets (FAN_SPREAD, FAN_RISE e
-// BOOK_FAN_SPREAD): na caixa do leque (2 : 1,64), a capa tem w = 0,48 da
-// largura e a altura é 0,82 da largura. Cada animação parte da pose do lugar
+// As posições saem das medidas de CoverWidgets (FAN_SPREAD, FAN_RISE,
+// BOOK_FAN_SPREAD e BOOK_FAN_WIDTH): na caixa do leque (2 : 1,64), a capa lisa
+// tem w = 0,48 da largura, o livro 0,465, e a altura é 0,82 da largura. Cada animação parte da pose do lugar
 // de onde o livro veio e termina na pose em que ele está desenhado.
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const res = fileURLToPath(new URL('../src-tauri/gen/android/app/src/main/res/', import.meta.url));
 const looks = {
   flat: { dx: 0.42 * 0.48, cy: 0.5 - (0.03 * 0.48) / 0.82 },
-  book: { dx: 0.46 * 0.48, cy: 0.5 },
+  book: { dx: 0.46 * 0.465, cy: 0.5 },
 };
 const names = ['f', 'l', 'r']; // frente, esquerda, direita
 const pose = (look, p) => ({

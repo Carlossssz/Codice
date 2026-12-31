@@ -38,6 +38,13 @@ foreach ($job in @(@{ src = $here; build = 'build-win'; exe = 'eraepub.exe' }, @
     git -C $root apply --directory=engine/openreadera engine/patches/0002-windows-file-stream.patch
     if ($LASTEXITCODE) { throw 'Falha ao aplicar patches/0002-windows-file-stream.patch.' }
   }
+  # Letras com ajuste leve à grade de pixels: o das próprias fontes as
+  # deforma na densidade de uma tela de PC (patches/0003).
+  $fonts = Join-Path $here 'openreadera/eraepub/include/lvfntman.h'
+  if (-not (Select-String -Path $fonts -Pattern 'HINTING_MODE_LIGHT' -Quiet)) {
+    git -C $root apply --directory=engine/openreadera engine/patches/0003-windows-light-hinting.patch
+    if ($LASTEXITCODE) { throw 'Falha ao aplicar patches/0003-windows-light-hinting.patch.' }
+  }
   & $cmake --build $build
   if ($LASTEXITCODE) { throw "Falha ao compilar $($job.exe)." }
   $name = $job.exe -replace '\.exe$', '-x86_64-pc-windows-msvc.exe'

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { type Preferences } from './engine'
-import { columnsOf, maxMargin } from './pageArea'
+import { columnsOf, maxMargin, withSpread } from './pageArea'
 import { useWindowSize } from '../platform'
 import { Choice } from '../Choice'
 import { ColorChoice } from './ColorChoice'
@@ -84,7 +84,7 @@ export function Ribbon({ value, onChange, onCreatePreset, onOpenSettings, fixed 
             </div>
             {(value.alignment === 'justify' || value.alignment === 'original') && <>
               <hr/>
-              <Item on={value.hyphenation} onClick={() => change('hyphenation', !value.hyphenation)}>{t("Quebrar palavras no fim da linha")}</Item>
+              <Switch on={value.hyphenation} onClick={() => change('hyphenation', !value.hyphenation)}>{t("Quebrar palavras no fim da linha")}</Switch>
             </>}
           </>}
         </Menu>
@@ -98,7 +98,7 @@ export function Ribbon({ value, onChange, onCreatePreset, onOpenSettings, fixed 
         </Menu>
         <Menu label={t("Margens")} trigger={icon(paths.margins)}>
           {close => <>
-            <Item on={value.margins} onClick={() => change('margins', !value.margins)}>{t("Margens laterais")}</Item>
+            <Switch on={value.margins} onClick={() => change('margins', !value.margins)}>{t("Margens laterais")}</Switch>
             <hr/>
             {margins.filter(margin => margin <= widest).map(margin => <Item key={margin} on={value.margins && value.horizontalMargin === margin} disabled={!value.margins}
               onClick={() => { change('horizontalMargin', margin); close() }}>{margin} px</Item>)}
@@ -110,8 +110,8 @@ export function Ribbon({ value, onChange, onCreatePreset, onOpenSettings, fixed 
       <i className="ribbon-divider" aria-hidden="true"/>
       <Menu label={t("Página")} trigger={icon(columnsOf(value) === 2 ? paths.twoPages : paths.onePage)}>
         {close => <>
-          <Item on={columnsOf(value) === 1} onClick={() => { change('spread', 'none'); close() }}>{t("Uma página")}</Item>
-          <Item on={columnsOf(value) === 2} disabled={value.scroll} onClick={() => { change('spread', 'always'); close() }}>{t("Duas páginas")}</Item>
+          <Item on={columnsOf(value) === 1} onClick={() => { onChange(withSpread(value, 'none')); close() }}>{t("Uma página")}</Item>
+          <Item on={columnsOf(value) === 2} onClick={() => { onChange(withSpread(value, 'always')); close() }}>{t("Duas páginas")}</Item>
           <hr/>
           <Item on={!value.scroll} onClick={() => { change('scroll', false); close() }}>{t("Virar para o lado")}</Item>
           <Item on={value.scroll} onClick={() => { change('scroll', true); close() }}>{t("Rolar para baixo")}</Item>
@@ -188,6 +188,14 @@ function Item({ on, disabled, onClick, children }: { on?: boolean; disabled?: bo
   return <button type="button" className="ribbon-item" role={on == null ? 'menuitem' : 'menuitemcheckbox'} aria-checked={on}
     disabled={disabled} onClick={onClick}>
     <span className="ribbon-check" aria-hidden="true">{on ? '✓' : ''}</span>{children}
+  </button>
+}
+
+/** Something to turn on or off, not one of a list: a switch, as in the
+ * phone's Aa. With only a check mark, off it looked like a heading. */
+function Switch({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return <button type="button" className="ribbon-item ribbon-switch" role="menuitemcheckbox" aria-checked={on} onClick={onClick}>
+    {children}<span aria-hidden="true"/>
   </button>
 }
 

@@ -1,0 +1,54 @@
+diff --git a/eraepub/EraEpubBridge.cpp b/eraepub/EraEpubBridge.cpp
+index 9417637..2021119 100644
+--- a/eraepub/EraEpubBridge.cpp
++++ b/eraepub/EraEpubBridge.cpp
+@@ -230,7 +230,13 @@ CreBridge::CreBridge() : StBridge(ORE_LOG_TAG)
+ #endif
+     InitFontManager(lString8::empty_str);
+     // 0 - disabled, 1 - bytecode, 2 - auto
++#ifdef _WIN32
++    // At a PC screen's pixel density the fonts' own instructions distort the
++    // letters of many embedded fonts (an F that looks like a B).
++    fontMan->SetHintingMode(HINTING_MODE_LIGHT);
++#else
+     fontMan->SetHintingMode(HINTING_MODE_BYTECODE_INTERPRETOR);
++#endif
+     fontMan->setKerning(true);
+     HyphMan::init();
+ }
+diff --git a/eraepub/include/lvfntman.h b/eraepub/include/lvfntman.h
+index fe3079a..241bb4f 100644
+--- a/eraepub/include/lvfntman.h
++++ b/eraepub/include/lvfntman.h
+@@ -125,7 +125,8 @@ public:
+ enum hinting_mode_t {
+     HINTING_MODE_DISABLED,
+     HINTING_MODE_BYTECODE_INTERPRETOR,
+-    HINTING_MODE_AUTOHINT
++    HINTING_MODE_AUTOHINT,
++    HINTING_MODE_LIGHT
+ };
+ 
+ /// Base class for fonts implements single interface for font of any engine
+diff --git a/eraepub/src/lvfntman.cpp b/eraepub/src/lvfntman.cpp
+index fd58b98..c703593 100644
+--- a/eraepub/src/lvfntman.cpp
++++ b/eraepub/src/lvfntman.cpp
+@@ -1510,6 +1510,8 @@ public:
+             flags |= FT_LOAD_FORCE_AUTOHINT;
+         else if (_hintingMode == HINTING_MODE_DISABLED)
+             flags |= FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_HINTING;
++        else if (_hintingMode == HINTING_MODE_LIGHT)
++            flags |= FT_LOAD_TARGET_LIGHT;
+         updateTransform();
+         int error = FT_Load_Glyph(
+             _face,          /* handle to face object */
+@@ -2025,6 +2027,8 @@ public:
+                 rend_flags |= FT_LOAD_FORCE_AUTOHINT;
+             else if (_hintingMode == HINTING_MODE_DISABLED)
+                 rend_flags |= FT_LOAD_NO_AUTOHINT | FT_LOAD_NO_HINTING;
++            else if (_hintingMode == HINTING_MODE_LIGHT)
++                rend_flags |= FT_LOAD_TARGET_LIGHT;
+             /* load glyph image into the slot (erase previous one) */
+ 
+             updateTransform();

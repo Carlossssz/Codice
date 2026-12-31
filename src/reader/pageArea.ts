@@ -10,6 +10,9 @@ const PDF_WIDTH = 900
 /** The margins have no limit of their own: they only leave room for this much text. */
 const MIN_TEXT = 160
 
+/** Choosing two pages also leaves the scroll, which only shows one (pedido do Carlos). */
+export const withSpread = (prefs: Preferences, spread: Preferences['spread']): Preferences =>
+  ({ ...prefs, spread, scroll: spread === 'always' ? false : prefs.scroll })
 /** Scrolling is always one page wide (pedido do Carlos). */
 export const columnsOf = (prefs: Preferences) => prefs.spread === 'always' && !prefs.scroll ? 2 : 1
 

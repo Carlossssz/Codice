@@ -293,6 +293,10 @@ internal object CoverWidgets {
     private const val FAN_SPREAD = 0.42f
     private const val FAN_RISE = 0.03f
     private const val BOOK_FAN_SPREAD = 0.46f
+    /** The width of a book in [bookFan], in halves of the fan's box: with
+     * their thickness and shadow the books reach 1.074 widths to each side and
+     * 0.875 up and down, so at more than 0.931 the box cuts their edges. */
+    private const val BOOK_FAN_WIDTH = 0.93f
     /** A collection's picture in its look: the flat covers' fan or the books'. */
     fun collectionPicture(context: Context, style: String, books: List<String>, width: Int, height: Int): Bitmap =
         if (style == "collection-book") bookFan(context, books, width, height)
@@ -313,7 +317,7 @@ internal object CoverWidgets {
     }
     /** One book of [bookFan] in its place, as [drawFlat] draws a cover. */
     private fun drawBook(context: Context, canvas: Canvas, id: String, sideways: Float, fullWidth: Int, fullHeight: Int) {
-        val w = minOf(fullWidth / 2.0f, fullHeight / 1.64f) * 0.96f
+        val w = minOf(fullWidth / 2.0f, fullHeight / 1.64f) * BOOK_FAN_WIDTH
         val boxW = (w * 1.3f).toInt().coerceAtLeast(1); val boxH = (w * 1.75f).toInt().coerceAtLeast(1)
         val cx = fullWidth / 2f; val cy = fullHeight / 2f
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)

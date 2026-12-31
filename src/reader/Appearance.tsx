@@ -1,5 +1,5 @@
 import { type Preferences } from './engine'
-import { columnsOf, maxMargin } from './pageArea'
+import { columnsOf, maxMargin, withSpread } from './pageArea'
 import { useWindowSize } from '../platform'
 import { useState } from 'react'
 import { Choice, type Option } from '../Choice'
@@ -70,7 +70,7 @@ export function Appearance({ value, onChange, onCreatePreset, fixed = false }: P
       <button className="reader-margin-toggle" type="button" role="switch" aria-checked={value.hyphenation}
         onClick={() => change('hyphenation', !value.hyphenation)}>{t("Quebrar palavras")} <span aria-hidden="true"/></button>}
     </>}
-    <div className="reader-choice">{t("Layout")}<Choice label={t("Layout")} value={columnsOf(value) === 2 ? 'always' : 'none'} disabled={value.scroll} options={layouts} onChange={next => change('spread', next)}/></div>
+    <div className="reader-choice">{t("Layout")}<Choice label={t("Layout")} value={columnsOf(value) === 2 ? 'always' : 'none'} options={layouts} onChange={next => onChange(withSpread(value, next))}/></div>
     <div className="reader-choice">{t("Leitura")}<Choice label={t("Leitura")} value={value.scroll ? 'scroll' : 'pages'} options={readings} onChange={next => change('scroll', next === 'scroll')}/></div>
     {!fixed && <button className="reader-margin-toggle" type="button" role="switch" aria-checked={value.margins}
       onClick={() => change('margins', !value.margins)}>{t("Margens laterais")} <span aria-hidden="true"/></button>}

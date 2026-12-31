@@ -138,8 +138,8 @@ function config(layout) {
   const align = { left: 1, center: 2, right: 3 }[layout.align] ?? 0
   const rgb = hex => parseInt(hex.slice(1), 16)
   const entries = [[117, layout.width], [118, layout.height], [122, 0], [106, layout.fontSize], [110, layout.interline],
-    [103, faces[layout.family] ?? 'Gelasio'], [119, align], [120, +justified], [121, +justified], [101, +original], [102, 1],
-    [201, original ? 4 : 2], [206, 0], [204, 1], [205, 0], [203, 0], [108, 2], [107, '1.0'], [112, layout.columns],
+    [103, faces[layout.family] ?? 'Gelasio'], [119, align], [120, +justified], [121, +justified], [101, 0], [102, 1],
+    [201, original ? 3 : 1], [206, 0], [204, 1], [205, 0], [203, 0], [108, 2], [107, '1.0'], [112, layout.columns],
     [105, rgb(layout.ink)], [111, rgb(layout.paper)], [115, layout.marginX], [116, layout.marginX], [113, layout.marginY], [114, layout.marginY]]
   return entries.flatMap(([key, value]) => [key, String(value)])
 }
